@@ -1,0 +1,7 @@
+fastapi==0.115.0
+uvicorn==0.32.0
+pydantic==2.9.2
+httpx==0.27.2
+python-dotenv==1.0.1
+openai==1.51.0          # or groq-sdk if using Groq
+# optional: python-multipart for file upload if not base64
