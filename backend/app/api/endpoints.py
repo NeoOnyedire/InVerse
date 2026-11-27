@@ -1,29 +1,43 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-import httpx
-from app.services import recognition, lyrics, analysis
-from dotenv import load_dotenv
-load_dotenv()
+
+from app.services import lyrics, recognition
 
 router = APIRouter()
+
 
 class AudioPayload(BaseModel):
     audio_base64: str
 
+
 @router.post("/recognize")
 async def recognize(payload: AudioPayload):
     try:
-        result = await recognition.recognize_song(payload.audio_base64)
-        return result
+        return await recognition.recognize_song(payload.audio_base64)
+    except recognition.NoMatch as e:
+        raise HTTPException(404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(400, detail=str(e))
     except Exception as e:
-        raise HTTPException(500, detail=str(e))
+        raise HTTPException(502, detail=f"Recognition service failed: {e}")
+
+
+@router.get("/search")
+async def search(q: str):
+    if not q.strip():
+        return {"results": []}
+    try:
+        return {"results": await lyrics.search_tracks(q.strip())}
+    except Exception as e:
+        raise HTTPException(502, detail=f"Search failed: {e}")
+
 
 @router.get("/lyrics")
-async def get_lyrics(title: str, artist: str):
-    timed_lyrics = await lyrics.fetch_timed_lyrics(title, artist)
-    return {"lines": timed_lyrics}
-
-@router.post("/analyze")
-async def analyze_line(line: str):
-    explanation = await analysis.generate_analysis(line)
-    return {"analysis": explanation}
+async def get_lyrics(title: str = "", artist: str = "", id: int | None = None):
+    if id is None and not title:
+        raise HTTPException(400, detail="Provide a title or an id")
+    try:
+        lines = await lyrics.fetch_timed_lyrics(title, artist, id)
+    except Exception as e:
+        raise HTTPException(502, detail=f"Lyrics lookup failed: {e}")
+    return {"lines": lines}

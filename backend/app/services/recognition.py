@@ -1,21 +1,36 @@
-import httpx
-import os
+import base64
+import binascii
+
+from shazamio import Shazam
+
+
+class NoMatch(Exception):
+    pass
+
 
 async def recognize_song(base64_audio: str):
-    async with httpx.AsyncClient() as client:
-        resp = await client.post(
-            "https://api.audd.io/",
-            data={
-                "api_token": os.getenv("AUDD_TOKEN"),
-                "return": "apple_music,spotify",
-                "audio": base64_audio  # AudD accepts base64 directly
-            }
-        )
-        data = resp.json()
-        if data.get("status") != "success":
-            raise ValueError(data.get("error_message", "Recognition failed"))
-        return {
-            "title": data["result"]["title"],
-            "artist": data["result"]["artist"],
-            # ...
-        }
+    """Identify a short audio clip (webm/opus, mp4/aac, ogg, wav...) via ShazamIO.
+
+    ShazamIO is an unofficial, key-free client for Shazam's service. It decodes
+    the audio itself, so ffmpeg is not required on the server.
+    """
+    try:
+        audio = base64.b64decode(base64_audio, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("Audio was not valid base64")
+    if len(audio) < 1000:
+        raise ValueError("Audio clip is too short")
+
+    result = await Shazam().recognize(audio)
+    track = result.get("track")
+    if not track:
+        raise NoMatch("No match found")
+
+    matches = result.get("matches") or []
+    offset = matches[0].get("offset") if matches else None
+    return {
+        "title": track.get("title"),
+        "artist": track.get("subtitle"),
+        # Seconds into the song where the sample matched (None if unknown).
+        "timecode": offset,
+    }

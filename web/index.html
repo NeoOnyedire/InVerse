@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>InVerse</title>
+  <meta name="description" content="Find any song and follow its lyrics live.">
+  <meta name="theme-color" content="#0b0b12">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/Icon-192.png">
+  <!-- iOS "Add to Home Screen" -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="InVerse">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app">
+    <header class="top">
+      <h1>In<span>Verse</span></h1>
+      <button id="install" class="ghost" hidden>Install</button>
+    </header>
+
+    <form id="searchForm" class="search" role="search">
+      <input id="q" type="search" placeholder="Search a song or artist" autocomplete="off" aria-label="Search songs">
+      <button class="ghost" type="submit">Search</button>
+    </form>
+    <ul id="results" class="results" hidden></ul>
+
+    <section id="song" class="song" aria-live="polite">
+      <div id="title" class="title">Listen or search</div>
+      <div id="artist" class="artist"></div>
+    </section>
+
+    <section id="lyrics" class="lyrics" aria-label="Lyrics"></section>
+
+
+    <footer class="bottom">
+      <div id="status" class="status" role="status"></div>
+      <button id="start" class="ghost start" type="button" hidden>▶ Start lyrics</button>
+      <div class="controls">
+        <button id="nudgeBack" class="ghost small" hidden aria-label="Lyrics earlier">−0.5s</button>
+        <button id="listen" class="listen" aria-label="Listen and recognize">
+          <svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true">
+            <path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2Z"/>
+          </svg>
+        </button>
+        <button id="nudgeFwd" class="ghost small" hidden aria-label="Lyrics later">+0.5s</button>
+      </div>
+      <p id="iosHint" class="hint" hidden>To install: tap Share, then “Add to Home Screen”.</p>
+    </footer>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
