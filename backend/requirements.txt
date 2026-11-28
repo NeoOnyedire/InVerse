@@ -3,3 +3,8 @@ uvicorn==0.32.0
 pydantic==2.9.2
 httpx==0.27.2
 shazamio==0.9.0
+SQLAlchemy==2.1.9
+psycopg[binary]==3.3.9
+google-auth==2.63.1
+requests==2.34.2
+itsdangerous==2.2.0

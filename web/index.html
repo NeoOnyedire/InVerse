@@ -20,8 +20,37 @@
   <main id="app">
     <header class="top">
       <h1>In<span>Verse</span></h1>
-      <button id="install" class="ghost" hidden>Install</button>
+      <div class="top-actions">
+        <a id="reviewsLink" class="ghost small" href="#reviews">Reviews</a>
+        <button id="install" class="ghost small" hidden>Install</button>
+      </div>
     </header>
+
+    <section id="reviewsView" class="reviews" hidden aria-label="Reviews">
+      <button id="reviewsBack" class="ghost small back" type="button">← Back</button>
+      <h2>What people say about InVerse</h2>
+      <div id="reviewSummary" class="summary"></div>
+      <div id="authBox" class="authbox"></div>
+
+      <form id="reviewForm" class="review-form" hidden>
+        <div id="starInput" class="star-input" role="radiogroup" aria-label="Your rating">
+          <button type="button" role="radio" aria-checked="false" aria-label="1 star" data-n="1">☆</button>
+          <button type="button" role="radio" aria-checked="false" aria-label="2 stars" data-n="2">☆</button>
+          <button type="button" role="radio" aria-checked="false" aria-label="3 stars" data-n="3">☆</button>
+          <button type="button" role="radio" aria-checked="false" aria-label="4 stars" data-n="4">☆</button>
+          <button type="button" role="radio" aria-checked="false" aria-label="5 stars" data-n="5">☆</button>
+        </div>
+        <textarea id="reviewComment" maxlength="1000" rows="3" placeholder="Say something about InVerse (optional)" aria-label="Your review"></textarea>
+        <div class="form-row">
+          <span id="commentCount" class="count">0/1000</span>
+          <button id="reviewDelete" class="ghost small" type="button" hidden>Delete mine</button>
+          <button id="reviewSubmit" class="ghost post" type="submit">Post review</button>
+        </div>
+      </form>
+
+      <div id="reviewStatus" class="status" role="status"></div>
+      <ul id="reviewList" class="review-list"></ul>
+    </section>
 
     <form id="searchForm" class="search" role="search">
       <input id="q" type="search" placeholder="Search a song or artist" autocomplete="off" aria-label="Search songs">
@@ -53,5 +82,6 @@
     </footer>
   </main>
   <script src="app.js"></script>
+  <script src="reviews.js"></script>
 </body>
 </html>
