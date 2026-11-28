@@ -22,40 +22,83 @@
   }
 
   // ---- Recording -------------------------------------------------------
-  function pickMime() {
-    const options = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm", "audio/ogg;codecs=opus"];
-    return options.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || "";
+  // We capture raw audio samples and send a plain 16 kHz mono WAV. Browser
+  // MediaRecorder output differs between Chrome (WebM) and Safari (MP4) and the
+  // server-side decoder rejects some of it, so WAV is the reliable common format.
+  const WAV_RATE = 16000;
+
+  function encodeWav(chunks, total, inRate) {
+    const all = new Float32Array(total);
+    let o = 0;
+    for (const c of chunks) { all.set(c, o); o += c.length; }
+    const ratio = inRate / WAV_RATE;
+    const n = Math.floor(total / ratio);
+    const buf = new ArrayBuffer(44 + n * 2);
+    const dv = new DataView(buf);
+    let peak = 0;
+    for (let i = 0; i < n; i++) {
+      // Average the input samples that fall into each output sample (cheap anti-aliasing).
+      const start = Math.floor(i * ratio);
+      const end = Math.min(total, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+      let sum = 0;
+      for (let j = start; j < end; j++) sum += all[j];
+      const v = sum / (end - start);
+      peak = Math.max(peak, Math.abs(v));
+      dv.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(1, v)) * 0x7fff), true);
+    }
+    const w = (off, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(off + i, s.charCodeAt(i)); };
+    w(0, "RIFF"); dv.setUint32(4, 36 + n * 2, true); w(8, "WAVE"); w(12, "fmt ");
+    dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, WAV_RATE, true); dv.setUint32(28, WAV_RATE * 2, true);
+    dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+    w(36, "data"); dv.setUint32(40, n * 2, true);
+    return { blob: new Blob([buf], { type: "audio/wav" }), peak };
   }
 
   async function recordSample(seconds) {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-    });
-    const track = stream.getAudioTracks()[0];
+    // Create the AudioContext synchronously inside the tap: iOS only allows it then.
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AC();
+    if (ctx.state === "suspended") ctx.resume();
+    let stream;
     try {
-      const mime = pickMime();
-      const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+    } catch (e) {
+      ctx.close();
+      throw e;
+    }
+    try {
+      if (ctx.state === "suspended") await ctx.resume();
+      const src = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(4096, 1, 1);
+      const mute = ctx.createGain();
+      mute.gain.value = 0; // keeps the graph running without playing the mic back
       const chunks = [];
-      rec.ondataavailable = (e) => e.data && e.data.size && chunks.push(e.data);
-      const done = new Promise((resolve) => (rec.onstop = resolve));
-      // A timeslice makes phone browsers hand over data steadily instead of
-      // only at stop(), which some mobile browsers do unreliably.
-      rec.start(250);
+      let total = 0;
+      proc.onaudioprocess = (e) => {
+        const d = e.inputBuffer.getChannelData(0);
+        chunks.push(new Float32Array(d));
+        total += d.length;
+      };
+      src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
       await new Promise((r) => setTimeout(r, seconds * 1000));
-      if (rec.state === "recording") rec.requestData();
-      rec.stop();
-      await done;
-      const blob = new Blob(chunks, { type: rec.mimeType || mime || "audio/webm" });
-      if (blob.size < 1000) {
-        const mic = !track ? "no mic track" : track.muted ? "mic muted" : `mic ${track.readyState}`;
-        throw new Error(
-          `The recording came back empty (${blob.size} bytes, ${blob.type || "unknown type"}, ${mic}). ` +
-          "Make sure no other app is using the microphone, then try again."
-        );
+      src.disconnect(); proc.disconnect(); mute.disconnect();
+      proc.onaudioprocess = null;
+
+      const got = total / ctx.sampleRate;
+      if (got < seconds * 0.5) {
+        throw new Error(`The recording came back short (${got.toFixed(1)}s of ${seconds}s). Check that no other app is using the microphone, then try again.`);
+      }
+      const { blob, peak } = encodeWav(chunks, total, ctx.sampleRate);
+      if (peak < 0.0005) {
+        throw new Error("The microphone captured only silence. Check that it isn't muted or blocked for this site.");
       }
       return blob;
     } finally {
       stream.getTracks().forEach((t) => t.stop());
+      ctx.close();
     }
   }
 
@@ -217,7 +260,7 @@
   }
 
   async function listen() {
-    if (!navigator.mediaDevices || !window.MediaRecorder) {
+    if (!navigator.mediaDevices || !(window.AudioContext || window.webkitAudioContext)) {
       setStatus("This browser can't record audio.", true);
       return;
     }
