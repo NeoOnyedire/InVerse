@@ -22,10 +22,14 @@
   }
 
   // ---- Recording -------------------------------------------------------
-  // We capture raw audio samples and send a plain 16 kHz mono WAV. Browser
-  // MediaRecorder output differs between Chrome (WebM) and Safari (MP4) and the
-  // server-side decoder rejects some of it, so WAV is the reliable common format.
+  // We always send a plain 16 kHz mono WAV: browser container formats (WebM on
+  // Chrome, MP4 on Safari) are what broke recognition before.
+  // Method 1 captures raw samples with the Web Audio API. If no audio arrives
+  // (some phones keep audio paused), method 2 records with MediaRecorder and
+  // decodes it in the browser. No step is allowed to wait forever.
   const WAV_RATE = 16000;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const withTimeout = (p, ms) => Promise.race([p, sleep(ms).then(() => "timeout")]);
 
   function encodeWav(chunks, total, inRate) {
     const all = new Float32Array(total);
@@ -55,45 +59,104 @@
     return { blob: new Blob([buf], { type: "audio/wav" }), peak };
   }
 
+  // Method 1: raw samples. Returns null if no audio flows within 1.5 s.
+  async function recordPcm(ctx, stream, seconds) {
+    const src = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
+    const chunks = [];
+    let total = 0;
+    proc.onaudioprocess = (e) => {
+      const d = e.inputBuffer.getChannelData(0);
+      chunks.push(new Float32Array(d));
+      total += d.length;
+    };
+    // The processor's own output is silent, so this can't feed the mic back to the speaker.
+    src.connect(proc);
+    proc.connect(ctx.destination);
+    const cleanup = () => { try { src.disconnect(); proc.disconnect(); } catch (_) {} proc.onaudioprocess = null; };
+    await sleep(1500);
+    if (total === 0) { cleanup(); return null; }
+    await sleep(seconds * 1000 - 1500);
+    cleanup();
+    return { chunks, total, rate: ctx.sampleRate };
+  }
+
+  // Method 2: MediaRecorder, decoded to raw samples by the browser itself.
+  async function recordWithMediaRecorder(stream, seconds) {
+    if (!window.MediaRecorder) throw new Error("This browser can't record audio.");
+    const options = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm", "audio/ogg;codecs=opus"];
+    const mime = options.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+    const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    const parts = [];
+    rec.ondataavailable = (e) => e.data && e.data.size && parts.push(e.data);
+    const stopped = new Promise((r) => (rec.onstop = r));
+    rec.start();
+    await sleep(seconds * 1000);
+    rec.stop();
+    await withTimeout(stopped, 3000);
+    const blob = new Blob(parts, { type: rec.mimeType || mime });
+    if (blob.size < 1000) {
+      throw new Error(`The recording came back empty (${blob.size} bytes, ${blob.type || "unknown type"}).`);
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ac = new AC();
+    try {
+      const bytes = await blob.arrayBuffer();
+      // Callback form: older Safari has no promise version.
+      const decoded = await withTimeout(
+        new Promise((res, rej) => ac.decodeAudioData(bytes, res, rej)), 10000);
+      if (decoded === "timeout") throw new Error("Decoding the recording took too long.");
+      const mono = new Float32Array(decoded.length);
+      for (let c = 0; c < decoded.numberOfChannels; c++) {
+        const d = decoded.getChannelData(c);
+        for (let i = 0; i < d.length; i++) mono[i] += d[i] / decoded.numberOfChannels;
+      }
+      return { chunks: [mono], total: mono.length, rate: decoded.sampleRate };
+    } catch (e) {
+      throw new Error(`Couldn't read the recording (${blob.size} bytes, ${blob.type || "unknown type"}): ${e && e.message ? e.message : "decode failed"}`);
+    } finally {
+      ac.close();
+    }
+  }
+
   async function recordSample(seconds) {
-    // Create the AudioContext synchronously inside the tap: iOS only allows it then.
+    // Create and resume the AudioContext synchronously inside the tap: iOS only allows it then.
     const AC = window.AudioContext || window.webkitAudioContext;
     const ctx = new AC();
-    if (ctx.state === "suspended") ctx.resume();
+    try { ctx.resume(); } catch (_) { /* resumed again below */ }
+
+    const gum = navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    });
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-      });
+      stream = await withTimeout(gum, 30000);
     } catch (e) {
       ctx.close();
       throw e;
     }
-    try {
-      if (ctx.state === "suspended") await ctx.resume();
-      const src = ctx.createMediaStreamSource(stream);
-      const proc = ctx.createScriptProcessor(4096, 1, 1);
-      const mute = ctx.createGain();
-      mute.gain.value = 0; // keeps the graph running without playing the mic back
-      const chunks = [];
-      let total = 0;
-      proc.onaudioprocess = (e) => {
-        const d = e.inputBuffer.getChannelData(0);
-        chunks.push(new Float32Array(d));
-        total += d.length;
-      };
-      src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
-      await new Promise((r) => setTimeout(r, seconds * 1000));
-      src.disconnect(); proc.disconnect(); mute.disconnect();
-      proc.onaudioprocess = null;
+    if (stream === "timeout") {
+      gum.then((s) => s.getTracks().forEach((t) => t.stop()), () => {});
+      ctx.close();
+      throw new Error("The microphone permission prompt didn't respond. Check your browser's site settings for the microphone.");
+    }
 
-      const got = total / ctx.sampleRate;
-      if (got < seconds * 0.5) {
-        throw new Error(`The recording came back short (${got.toFixed(1)}s of ${seconds}s). Check that no other app is using the microphone, then try again.`);
+    try {
+      if (ctx.state !== "running") await withTimeout(ctx.resume(), 1500); // never wait forever on this
+      let via = "web-audio";
+      let rec = await recordPcm(ctx, stream, seconds);
+      if (!rec) {
+        via = "media-recorder";
+        rec = await recordWithMediaRecorder(stream, seconds);
       }
-      const { blob, peak } = encodeWav(chunks, total, ctx.sampleRate);
+      const got = rec.total / rec.rate;
+      const diag = `${got.toFixed(1)}s of ${seconds}s, via ${via}, audio ${ctx.state}`;
+      if (got < seconds * 0.5) {
+        throw new Error(`The recording came back short (${diag}). Check that no other app is using the microphone, then try again.`);
+      }
+      const { blob, peak } = encodeWav(rec.chunks, rec.total, rec.rate);
       if (peak < 0.0005) {
-        throw new Error("The microphone captured only silence. Check that it isn't muted or blocked for this site.");
+        throw new Error(`The microphone captured only silence (${diag}). Check that it isn't muted or blocked for this site.`);
       }
       return blob;
     } finally {
