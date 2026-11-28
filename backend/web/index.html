@@ -17,7 +17,17 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <main id="app">
+  <main id="app" data-view="boot">
+    <!-- First screen. In "boot" only the logo + status show; in "gate" the sign-in options too. -->
+    <section id="loginGate" class="gate" aria-label="Sign in">
+      <div class="gate-logo">In<span>Verse</span></div>
+      <p class="gate-tag">Find any song. Follow the lyrics live.</p>
+      <div id="gateBtn" class="gbtn"></div>
+      <p class="auth-note">Sign in with Google to leave reviews. We only keep your first name, last initial and profile picture, never your email.</p>
+      <button id="gateSkip" class="ghost" type="button">Continue without signing in</button>
+      <div id="gateStatus" class="status" role="status">Loading…</div>
+    </section>
+
     <header class="top">
       <h1>In<span>Verse</span></h1>
       <div class="top-actions">
@@ -82,6 +92,6 @@
     </footer>
   </main>
   <script src="app.js"></script>
-  <script src="reviews.js"></script>
+  <script src="accounts.js"></script>
 </body>
 </html>

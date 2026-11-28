@@ -161,3 +161,18 @@ a.ghost { text-decoration: none; display: inline-block; }
 .review-date { color: var(--dim); font-size: .8rem; }
 .review-stars { color: #ffd166; letter-spacing: .08em; margin: 6px 0 2px; }
 .review-text { margin: 4px 0 0; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---- First-screen sign-in page ---- */
+#app[data-view="boot"] > :not(.gate),
+#app[data-view="gate"] > :not(.gate) { display: none; }
+.gate {
+  display: none; flex: 1; flex-direction: column; align-items: center;
+  justify-content: center; text-align: center; gap: 14px; padding: 0 8px;
+}
+#app[data-view="boot"] > .gate, #app[data-view="gate"] > .gate { display: flex; }
+#app[data-view="boot"] .gate > :not(.gate-logo):not(#gateStatus) { display: none; }
+.gate-logo { font-size: 2.8rem; font-weight: 800; letter-spacing: .02em; }
+.gate-logo span { color: var(--accent); }
+.gate-tag { color: var(--dim); margin: 0 0 8px; font-size: 1.05rem; }
+.gate .auth-note { max-width: 320px; font-size: .85rem; color: var(--dim); margin: 0; }
+.gate .status { margin: 0; }
