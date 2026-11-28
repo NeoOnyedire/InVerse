@@ -31,17 +31,29 @@
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
+    const track = stream.getAudioTracks()[0];
     try {
       const mime = pickMime();
       const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
       const chunks = [];
-      rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      rec.ondataavailable = (e) => e.data && e.data.size && chunks.push(e.data);
       const done = new Promise((resolve) => (rec.onstop = resolve));
-      rec.start();
+      // A timeslice makes phone browsers hand over data steadily instead of
+      // only at stop(), which some mobile browsers do unreliably.
+      rec.start(250);
       await new Promise((r) => setTimeout(r, seconds * 1000));
+      if (rec.state === "recording") rec.requestData();
       rec.stop();
       await done;
-      return new Blob(chunks, { type: rec.mimeType || mime || "audio/webm" });
+      const blob = new Blob(chunks, { type: rec.mimeType || mime || "audio/webm" });
+      if (blob.size < 1000) {
+        const mic = !track ? "no mic track" : track.muted ? "mic muted" : `mic ${track.readyState}`;
+        throw new Error(
+          `The recording came back empty (${blob.size} bytes, ${blob.type || "unknown type"}, ${mic}). ` +
+          "Make sure no other app is using the microphone, then try again."
+        );
+      }
+      return blob;
     } finally {
       stream.getTracks().forEach((t) => t.stop());
     }
