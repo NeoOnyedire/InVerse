@@ -681,7 +681,13 @@
       // If Shazam named a remix/live version, offer (or apply) the original.
       await showVersionHint(song, lyr.meta, posNow);
     } catch (e) {
-      setStatus(e.name === "NotAllowedError" ? "Microphone access was blocked." : e.message, true);
+      const droppedMic = /came back empty|didn't start/.test(e.message || "");
+      if (droppedMic && isStandalone() && /iphone|ipad|ipod/i.test(navigator.userAgent)) {
+        // iOS keeps cutting the mic in Home Screen apps on some devices. Safari doesn't.
+        setStatus("iOS blocked the microphone in this Home Screen app. Open InVerse in Safari to use Listen. Search still works here.", true);
+      } else {
+        setStatus(e.name === "NotAllowedError" ? "Microphone access was blocked." : e.message, true);
+      }
     } finally {
       el.listen.disabled = false;
       el.listen.classList.remove("busy");

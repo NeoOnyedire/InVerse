@@ -243,16 +243,19 @@
     }
   });
 
-  // ---- routing (#reviews) ------------------------------------------------
+  // ---- routing (Reviews screen) ------------------------------------------
+  // Kept in memory, NOT in the URL: in an iPhone Home Screen app, changing the URL (even the #hash)
+  // can mute the microphone stream (WebKit bug 212040).
+  let reviewsOpen = location.hash === "#reviews";
   function route() {
     if (!gateDone) return; // still deciding between the sign-in page and the app
-    const open = location.hash === "#reviews";
-    view.hidden = !open;
-    app.dataset.view = open ? "reviews" : "main";
-    if (open) refresh();
+    view.hidden = !reviewsOpen;
+    app.dataset.view = reviewsOpen ? "reviews" : "main";
+    if (reviewsOpen) refresh();
   }
-  el.back.addEventListener("click", () => { location.hash = ""; });
-  window.addEventListener("hashchange", route);
+  el.back.addEventListener("click", () => { reviewsOpen = false; route(); });
+  const reviewsLink = $("reviewsLink");
+  if (reviewsLink) reviewsLink.addEventListener("click", (e) => { e.preventDefault(); reviewsOpen = true; route(); });
 
   // ---- first screen: sign-in page ------------------------------------------
   const SKIP_KEY = "inverse.skipLogin";
