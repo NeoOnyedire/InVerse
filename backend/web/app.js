@@ -90,7 +90,7 @@
   }
 
   // Method 2: MediaRecorder, decoded to raw samples by the browser itself.
-  async function recordWithMediaRecorder(stream, seconds) {
+  async function recordWithMediaRecorder(stream, seconds, plain = false) {
     if (!window.MediaRecorder) throw new Error("This browser can't record audio.");
     // Safari (iPhone) can *record* WebM but then often returns an empty file, and can't always decode it.
     // Its native AAC/MP4 is the reliable choice there; Chrome/Firefox keep WebM/Ogg first.
@@ -98,7 +98,7 @@
     const options = isSafari
       ? ["audio/mp4", "audio/aac", "audio/webm;codecs=opus", "audio/webm"]
       : ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
-    const mime = options.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+    const mime = plain ? "" : (options.find((m) => MediaRecorder.isTypeSupported(m)) || "");
     const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
     const parts = [];
     rec.ondataavailable = (e) => e.data && e.data.size && parts.push(e.data);
@@ -107,7 +107,7 @@
     let endedAt = null;
     const t0 = Date.now();
     if (track) track.onended = () => { endedAt = ((Date.now() - t0) / 1000).toFixed(1); };
-    rec.start(1000); // timeslice: Safari may otherwise hand back nothing at stop()
+    if (plain) rec.start(); else rec.start(1000); // timeslice: Safari may otherwise hand back nothing at stop()
     await sleep(seconds * 1000);
     try { rec.requestData(); } catch (_) { /* not supported */ }
     rec.stop();
@@ -173,12 +173,17 @@
       closeCtx();
       throw new Error("The microphone permission prompt didn't respond. Check your browser's site settings for the microphone.");
     }
-    // iOS can end the mic stream right after the permission prompt (the page is briefly paused).
-    // Permission is already granted by then, so ask again for a fresh stream (no prompt).
-    for (let i = 0; i < 3; i++) {
-      await sleep(400);
-      const t = stream.getAudioTracks()[0];
-      if (t && t.readyState === "live") break;
+    // iOS can end the mic stream right after the permission prompt (the page is briefly paused,
+    // and in a Home Screen app the stream can drop a moment later). Permission is granted by then,
+    // so ask again for a fresh stream (no prompt) and only continue once it has stayed live.
+    const stable = async (st, ms) => {
+      const t = st.getAudioTracks()[0];
+      if (!t) return false;
+      await sleep(ms);
+      return t.readyState === "live" && document.visibilityState === "visible";
+    };
+    for (let i = 0; i < 4; i++) {
+      if (await stable(stream, 700 + i * 300)) break;
       stream.getTracks().forEach((x) => x.stop());
       try { stream = await withTimeout(getMic(), 10000); } catch (e) { closeCtx(); throw e; }
       if (stream === "timeout") { closeCtx(); throw new Error("The microphone didn't start. Close and reopen the app, then try again."); }
@@ -200,7 +205,20 @@
       }
       if (!rec) {
         via = standalone ? "media-recorder (home screen)" : "media-recorder";
-        rec = await recordWithMediaRecorder(stream, seconds);
+        for (let attempt = 0; ; attempt++) {
+          try {
+            rec = await recordWithMediaRecorder(stream, seconds, attempt > 0);
+            break;
+          } catch (e) {
+            // The mic was cut right away (iOS): get a fresh stream and try again, up to 2 more times.
+            if (attempt >= 2 || !/came back empty/.test(e.message)) throw e;
+            stream.getTracks().forEach((x) => x.stop());
+            await sleep(500);
+            stream = await withTimeout(getMic(), 10000);
+            if (stream === "timeout") throw e;
+            await sleep(700);
+          }
+        }
       }
       const got = rec.total / rec.rate;
       const diag = `${got.toFixed(1)}s of ${seconds}s, via ${via}${ctx ? ", audio " + ctx.state : ""}`;
