@@ -146,6 +146,13 @@
   const isStandalone = () =>
     navigator.standalone === true || (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
 
+  // Release the mic the moment the app is backgrounded or closed. A stream left open can leave iOS
+  // refusing the mic to the Home Screen app next time (it then needs a phone restart).
+  const liveStreams = new Set();
+  const releaseMic = () => { liveStreams.forEach((st) => st.getTracks().forEach((t) => t.stop())); liveStreams.clear(); };
+  window.addEventListener("pagehide", releaseMic);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") releaseMic(); });
+
   async function recordSample(seconds) {
     const AC = window.AudioContext || window.webkitAudioContext;
     const standalone = isStandalone();
@@ -157,9 +164,13 @@
     }
     const closeCtx = () => { try { if (ctx) ctx.close(); } catch (_) { /* already closed */ } };
 
-    const getMic = () => navigator.mediaDevices.getUserMedia({
-      audio: standalone ? true : { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-    });
+    const getMic = async () => {
+      const st = await navigator.mediaDevices.getUserMedia({
+        audio: standalone ? true : { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+      liveStreams.add(st);
+      return st;
+    };
     const gum = getMic();
     let stream;
     try {
@@ -231,6 +242,7 @@
       }
       return blob;
     } finally {
+      releaseMic();
       stream.getTracks().forEach((t) => t.stop());
       closeCtx();
     }
@@ -684,7 +696,7 @@
       const droppedMic = /came back empty|didn't start/.test(e.message || "");
       if (droppedMic && isStandalone() && /iphone|ipad|ipod/i.test(navigator.userAgent)) {
         // iOS keeps cutting the mic in Home Screen apps on some devices. Safari doesn't.
-        setStatus("iOS blocked the microphone in this Home Screen app. Open InVerse in Safari to use Listen. Search still works here.", true);
+        setStatus("iOS is blocking the microphone for this Home Screen app (a known iOS bug that shows up after reopening it). Restart your iPhone to fix it for a while, or open InVerse in Safari. Search still works here.", true);
       } else {
         setStatus(e.name === "NotAllowedError" ? "Microphone access was blocked." : e.message, true);
       }

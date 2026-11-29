@@ -1,5 +1,5 @@
 // Cache the app shell so it opens instantly and offline; never cache the API.
-const CACHE = "inverse-shell-v11";
+const CACHE = "inverse-shell-v12";
 const SHELL = [
   "/", "/index.html", "/style.css", "/app.js", "/accounts.js", "/manifest.webmanifest",
   "/privacy", "/icons/Icon-192.png", "/icons/Icon-512.png",
