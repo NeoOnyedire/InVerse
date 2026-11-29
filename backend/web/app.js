@@ -164,6 +164,12 @@
     }
     const closeCtx = () => { try { if (ctx) ctx.close(); } catch (_) { /* already closed */ } };
 
+    // Music playing on this phone: iOS pauses other apps' audio when a page starts recording. The
+    // Audio Session API (Safari 16.4+) is the only web-side lever. "play-and-record" is the type meant
+    // for the mic. Experiment: open the site with ?audio=ambient to switch to the mixing type once the
+    // mic is live, and see whether the music keeps playing and the song is still recognised.
+    const audioMode = new URLSearchParams(location.search).get("audio");
+    try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (_) { /* unsupported */ }
     const getMic = async () => {
       const st = await navigator.mediaDevices.getUserMedia({
         audio: standalone ? true : { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
@@ -198,6 +204,10 @@
       stream.getTracks().forEach((x) => x.stop());
       try { stream = await withTimeout(getMic(), 10000); } catch (e) { closeCtx(); throw e; }
       if (stream === "timeout") { closeCtx(); throw new Error("The microphone didn't start. Close and reopen the app, then try again."); }
+    }
+
+    if (audioMode === "ambient") {
+      try { if (navigator.audioSession) navigator.audioSession.type = "ambient"; } catch (_) { /* unsupported */ }
     }
 
     try {
@@ -245,6 +255,7 @@
       releaseMic();
       stream.getTracks().forEach((t) => t.stop());
       closeCtx();
+      try { if (navigator.audioSession) navigator.audioSession.type = "auto"; } catch (_) { /* unsupported */ }
     }
   }
 
