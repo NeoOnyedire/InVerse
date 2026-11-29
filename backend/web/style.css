@@ -184,3 +184,10 @@ a.ghost { text-decoration: none; display: inline-block; }
 .ghost.small { padding: 6px 9px; }
 .jumpbar { gap: 6px; }
 .jumpbar .ghost.small { padding: 6px 8px; font-size: .75rem; white-space: nowrap; }
+
+/* ---- "Heard a remix" hint ---- */
+.vhint {
+  display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: center;
+  background: var(--surface); border-radius: 12px; padding: 8px 12px; margin: 0 0 6px;
+  font-size: .85rem; color: var(--dim); text-align: center;
+}

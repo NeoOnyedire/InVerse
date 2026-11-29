@@ -8,6 +8,7 @@
     back5: $("nudgeBack5"), fwd5: $("nudgeFwd5"), jumpbar: $("jumpbar"),
     prevSec: $("prevSec"), nextSec: $("nextSec"), chorusOnly: $("chorusOnly"),
     versionsBtn: $("versionsBtn"), versions: $("versions"),
+    vhint: $("versionHint"), vhintText: $("versionHintText"), vhintBtn: $("versionHintBtn"),
     form: $("searchForm"), q: $("q"), results: $("results"),
   };
 
@@ -367,6 +368,9 @@
       const q = `${currentSong.artist || ""} ${currentSong.title || ""}`.trim();
       const { results } = await searchTracks(q);
       el.versions.replaceChildren();
+      // timed first, then plain originals before remixes / live / acoustic...
+      results.sort((a, b) => (Number(b.synced) - Number(a.synced)) ||
+        (Number(splitVersion(a.title).marked) - Number(splitVersion(b.title).marked)));
       results.forEach((it) => {
         const li = document.createElement("li");
         const b = document.createElement("button");
@@ -391,10 +395,104 @@
     }
   }
 
-  async function switchVersion(item) {
+  // ---- "Heard a remix, but you're playing the original" ----------------------
+  // Remixes often reuse the original's audio, so Shazam may name the remix. We spot version
+  // words in the title and offer the original in one tap (and remember the choice).
+  const VERSION_RE = /\b(remix|rmx|re-?work|live|acoustic|sped up|slowed|instrumental|edit|version|mix|cover)\b/i;
+  const FEAT_BRACKET_RE = /^[(\[]\s*(feat|ft|featuring)\b/i;
+  // "(Original Mix)" / "Original Version" name the original, not an alternate take.
+  const isVersionWord = (t) => VERSION_RE.test(t) && !/\boriginal\b/i.test(t);
+  const PREF_KEY = "inverse.preferOriginal";
+  let recognized = null; // {song, meta, v} for the last Listen
+
+  function splitVersion(title) {
+    let marked = false;
+    let base = (title || "").replace(/[(\[][^)\]]*[)\]]/g, (m) => {
+      if (isVersionWord(m)) { marked = true; return " "; }
+      if (FEAT_BRACKET_RE.test(m)) return " ";
+      return m;
+    });
+    base = base.replace(/\s[-–—]\s.*$/, (m) => { if (isVersionWord(m)) { marked = true; return ""; } return m; });
+    return { base: base.replace(/\s+/g, " ").trim(), marked };
+  }
+  const primaryArtist = (a) => (a || "").split(/\s*(?:,|&|\bfeat\.?|\bft\.?|\bx\b|\bwith\b)\s*/i)[0].trim();
+  const prefersOriginal = () => { try { return localStorage.getItem(PREF_KEY) === "1"; } catch (_) { return false; } };
+  const setPrefersOriginal = (on) => {
+    try { if (on) localStorage.setItem(PREF_KEY, "1"); else localStorage.removeItem(PREF_KEY); } catch (_) { /* storage blocked */ }
+  };
+
+  async function findOriginal(rec) {
+    const who = normLine(primaryArtist(rec.song.artist));
+    const { results } = await searchTracks(`${primaryArtist(rec.song.artist)} ${rec.v.base}`.trim());
+    const want = normLine(rec.v.base);
+    const hits = results.filter((r) => {
+      const sv = splitVersion(r.title);
+      return r.synced && !sv.marked && normLine(sv.base) === want;
+    });
+    hits.sort((a, b) => Number(normLine(b.artist || "").includes(who)) - Number(normLine(a.artist || "").includes(who)));
+    return hits[0] || null;
+  }
+
+  function paintVersionHint(showingOriginal) {
+    const r = recognized;
+    if (!r || !r.v.marked) { el.vhint.hidden = true; return; }
+    el.vhint.hidden = false;
+    el.vhintText.textContent = showingOriginal
+      ? `Heard “${r.song.title}”. Showing the original.`
+      : `Heard “${r.song.title}”. Playing the original?`;
+    el.vhintBtn.textContent = showingOriginal ? "Use heard version" : "Use original";
+    el.vhintBtn.dataset.mode = showingOriginal ? "revert" : "original";
+  }
+
+  async function showVersionHint(song, meta, getPos) {
+    recognized = { song, meta, v: splitVersion(song.title), getPos };
+    paintVersionHint(false);
+    if (recognized.v.marked && prefersOriginal()) await applyOriginal(true, getPos);
+  }
+
+  async function applyOriginal(auto, getPos) {
+    setStatus("Looking for the original…");
+    try {
+      const item = await findOriginal(recognized);
+      if (!item) { setStatus("Couldn't find the original with timed lyrics. Try Versions."); return; }
+      // No sync running yet (the heard version had no lyrics)? Use the position Shazam gave us,
+      // which keeps advancing in real time. If a clock is running, the switch keeps that one instead.
+      const pos = getPos || (raf === null ? recognized.getPos : undefined);
+      await switchVersion(item, pos);
+      if (!auto) setPrefersOriginal(true);
+      paintVersionHint(true);
+    } catch (e) {
+      setStatus(e.message, true);
+    }
+  }
+
+  async function revertToRecognized() {
+    const r = recognized;
+    setPrefersOriginal(false);
+    if (r.meta && r.meta.id != null) {
+      await switchVersion(r.meta);
+    } else {
+      lines = [];
+      currentSong = { id: null, title: r.song.title, artist: r.song.artist, duration: null };
+      el.title.textContent = r.song.title;
+      el.artist.textContent = r.song.artist;
+      renderLyrics();
+      stopSync();
+      updateControls();
+      setStatus("No lyrics found for this song.");
+    }
+    paintVersionHint(false);
+  }
+
+  el.vhintBtn.addEventListener("click", () => {
+    if (el.vhintBtn.dataset.mode === "revert") revertToRecognized(); else applyOriginal(false);
+  });
+
+  async function switchVersion(item, getPos) {
     el.versions.hidden = true;
     const wasRunning = raf !== null && lines.length > 0 && lines[0].time !== null;
-    const pos = wasRunning ? position() : null;   // keep your place in the song
+    // keep your place in the song (getPos: a known position when no clock is running yet)
+    const pos = getPos ? getPos() : (wasRunning ? position() : null);
     setStatus("Switching version…");
     try {
       const lyr = await getLyricsById(item.id);
@@ -450,6 +548,8 @@
 
   async function pickResult(item) {
     el.results.hidden = true;
+    el.vhint.hidden = true;
+    recognized = null;
     stopSync();
     el.title.textContent = item.title;
     el.artist.textContent = item.artist || "";
@@ -507,6 +607,8 @@
     el.listen.disabled = true;
     el.listen.classList.add("busy");
     el.results.hidden = true;
+    el.vhint.hidden = true;
+    recognized = null;
     stopSync();
     try {
       setStatus("Listening…");
@@ -523,15 +625,20 @@
       currentSong = lyr.meta || { id: null, title: song.title, artist: song.artist, duration: null };
       renderLyrics();
       updateControls();
-      if (!lines.length) { setStatus("No lyrics found for this song."); return; }
 
       // Matched position is where the sample began; add the sample length
       // plus the time spent on network calls since recording stopped.
-      const posNow = parseTimecode(song.timecode) + RECORD_SECONDS +
+      const posNow = () => parseTimecode(song.timecode) + RECORD_SECONDS +
         (performance.now() - startedAt) / 1000;
-      startSync(posNow);
-      setStatus(lines[0].time === null ? "Lyrics aren't timed for this song." :
-        "Wrong spot? Tap the line you're hearing, or use the section buttons.");
+      if (!lines.length) {
+        setStatus("No lyrics found for this song.");
+      } else {
+        startSync(posNow());
+        setStatus(lines[0].time === null ? "Lyrics aren't timed for this song." :
+          "Wrong spot? Tap the line you're hearing, or use the section buttons.");
+      }
+      // If Shazam named a remix/live version, offer (or apply) the original.
+      await showVersionHint(song, lyr.meta, posNow);
     } catch (e) {
       setStatus(e.name === "NotAllowedError" ? "Microphone access was blocked." : e.message, true);
     } finally {

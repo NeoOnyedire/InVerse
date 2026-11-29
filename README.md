@@ -13,6 +13,8 @@ Google sign-in and a public reviews page.
     makes them visit just the repeated (chorus-like) sections;
   - **Versions** lists other LRCLIB entries for the song (original, remix, live) with their lengths;
     switching keeps your place;
+  - if Shazam names a remix/live version ("Heard “Song (Remix)”. Playing the original?"), **Use original**
+    switches to the original's lyrics and remembers that choice for next time (**Use heard version** undoes it);
   - ±0.5s and ±5s buttons nudge the timing. Tapping the mic again mid-song re-syncs from the audio.
 - **Reviews:** sign in with Google and rate/review InVerse. One review per person
   (posting again edits it). Only first name + last initial + profile picture are stored,
@@ -70,6 +72,8 @@ Then set the three environment variables above. On iPhone use Share, then "Add t
 - ShazamIO is an unofficial client for Shazam's service and can break or be blocked at
   any time. Search always works as a fallback.
 - Lyric timing after "Listen" is approximate; tap a line to re-sync.
+- The remix hint only appears when the recognized title says so (Remix, Live, Acoustic, "- ... Version"...).
+  If Shazam names a different version without saying so, use **Versions** instead.
 - LRCLIB has no section labels. Sections are inferred from blank lines and repeated lines, so they
   can be wrong (a chorus with one changed line may split, a song with no repeats has no chorus,
   and a bridge is just "a section"). Remixes with a different structure can't be aligned
