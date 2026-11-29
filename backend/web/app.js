@@ -651,6 +651,16 @@
     return parts.reduce((acc, p) => acc * 60 + p, 0);
   }
 
+  // Leave the Home Screen app for real Safari (where the mic works). The x-safari-https:// scheme asks
+  // iOS to open the page in Safari; if that is refused, fall back to a normal new-tab open.
+  function openInSafari() {
+    const url = location.origin + "/";
+    try { location.href = "x-safari-" + url; } catch (_) { /* blocked */ }
+    setTimeout(() => { if (document.visibilityState === "visible") window.open(url, "_blank"); }, 1200);
+  }
+  const safariBtn = document.getElementById("openSafari");
+  if (safariBtn) safariBtn.addEventListener("click", openInSafari);
+
   async function listen() {
     if (!navigator.mediaDevices || !(window.AudioContext || window.webkitAudioContext)) {
       setStatus("This browser can't record audio.", true);
@@ -695,8 +705,11 @@
     } catch (e) {
       const droppedMic = /came back empty|didn't start/.test(e.message || "");
       if (droppedMic && isStandalone() && /iphone|ipad|ipod/i.test(navigator.userAgent)) {
-        // iOS keeps cutting the mic in Home Screen apps on some devices. Safari doesn't.
-        setStatus("iOS is blocking the microphone for this Home Screen app (a known iOS bug that shows up after reopening it). Restart your iPhone to fix it for a while, or open InVerse in Safari. Search still works here.", true);
+        // iOS keeps cutting the mic in Home Screen apps. Safari works, so send the user there.
+        setStatus("iOS is blocking the microphone in this Home Screen app. Opening InVerse in Safari…", true);
+        const btn = document.getElementById("openSafari");
+        if (btn) btn.hidden = false;
+        openInSafari();
       } else {
         setStatus(e.name === "NotAllowedError" ? "Microphone access was blocked." : e.message, true);
       }
