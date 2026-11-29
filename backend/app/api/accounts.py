@@ -24,6 +24,16 @@ def verify_google_token(token: str) -> dict:
     return id_token.verify_oauth2_token(token, g_requests.Request(), google_client_id())
 
 
+def admin_email() -> str:
+    return os.getenv("ADMIN_EMAIL", "neomvubu1@gmail.com").strip().lower()
+
+
+def is_admin_claims(claims: dict) -> bool:
+    """True only for the owner's Google account (verified email). The email is compared, never stored."""
+    email = (claims.get("email") or "").strip().lower()
+    return bool(email) and claims.get("email_verified") is True and email == admin_email()
+
+
 def public_name(claims: dict) -> str:
     """'Given F.' (first name + last initial): enough to read as a person, not a full name."""
     given = (claims.get("given_name") or "").strip()
@@ -81,6 +91,7 @@ def google_login(body: GoogleLogin, request: Request, db: Session = Depends(get_
     else:
         user.display_name = public_name(claims)
         user.picture = claims.get("picture")
+    user.is_admin = is_admin_claims(claims)
     db.commit()
 
     request.session.clear()
@@ -115,12 +126,13 @@ def review_json(r: Review, viewer: User | None) -> dict:
         "picture": r.user.picture,
         "date": r.updated_at.date().isoformat(),
         "mine": bool(viewer and viewer.id == r.user_id),
+        "pinned": bool(r.user.is_admin),
     }
 
 
 @router.get("/reviews")
 def list_reviews(db: Session = Depends(get_db), viewer: User | None = Depends(current_user)):
-    rows = db.scalars(select(Review).order_by(Review.updated_at.desc()).limit(50)).unique().all()
+    rows = db.scalars(select(Review).join(User, Review.user_id == User.id).order_by(User.is_admin.desc(), Review.updated_at.desc()).limit(50)).unique().all()
     count, avg = db.execute(select(func.count(Review.id), func.avg(Review.rating))).one()
     mine = db.scalar(select(Review).where(Review.user_id == viewer.id)) if viewer else None
     return {

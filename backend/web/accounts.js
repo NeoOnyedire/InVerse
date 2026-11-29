@@ -75,12 +75,12 @@
     el.list.replaceChildren();
     data.reviews.forEach((r) => {
       const li = document.createElement("li");
-      li.className = "review" + (r.mine ? " mine" : "");
+      li.className = "review" + (r.mine ? " mine" : "") + (r.pinned ? " pinned" : "");
       const head = document.createElement("div");
       head.className = "review-head";
       const who = document.createElement("span");
       who.className = "review-name";
-      who.textContent = r.name + (r.mine ? " (you)" : "");
+      who.textContent = (r.pinned ? "📌 " : "") + r.name + (r.pinned ? " · Developer" : "") + (r.mine ? " (you)" : "");
       const date = document.createElement("span");
       date.className = "review-date";
       date.textContent = r.date;

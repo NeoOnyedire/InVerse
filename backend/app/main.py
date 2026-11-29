@@ -12,7 +12,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.accounts import router as accounts_router
 from app.api.endpoints import router
-from app.db import Base, engine
+from app.db import Base, engine, ensure_columns
 
 log = logging.getLogger("inverse")
 
@@ -21,6 +21,7 @@ log = logging.getLogger("inverse")
 async def lifespan(app: FastAPI):
     try:
         Base.metadata.create_all(engine)
+        ensure_columns()
     except SQLAlchemyError as e:
         # Songs and lyrics don't need the database, so keep serving them.
         log.error("Database unavailable at startup; reviews/sign-in will fail: %s", e)

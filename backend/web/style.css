@@ -197,3 +197,4 @@ a.ghost { text-decoration: none; display: inline-block; }
 .gate-about p { margin: 0; }
 .gate-about strong { color: var(--text); }
 .gate-links a, .hint a { color: var(--dim); text-decoration: underline; }
+.review.pinned { outline: 1px solid var(--accent-2); }
