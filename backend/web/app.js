@@ -103,6 +103,10 @@
     const parts = [];
     rec.ondataavailable = (e) => e.data && e.data.size && parts.push(e.data);
     const stopped = new Promise((r) => (rec.onstop = r));
+    const track = stream.getAudioTracks()[0];
+    let endedAt = null;
+    const t0 = Date.now();
+    if (track) track.onended = () => { endedAt = ((Date.now() - t0) / 1000).toFixed(1); };
     rec.start(1000); // timeslice: Safari may otherwise hand back nothing at stop()
     await sleep(seconds * 1000);
     try { rec.requestData(); } catch (_) { /* not supported */ }
@@ -111,11 +115,13 @@
     const blob = new Blob(parts, { type: rec.mimeType || mime });
     if (blob.size < 1000) {
       const t = stream.getAudioTracks()[0];
-      const ts = t ? `mic ${t.readyState}${t.muted ? ", muted by the system" : ""}` : "no mic track";
+      const ts = t ? `mic ${t.readyState}${t.muted ? ", muted by the system" : ""}${endedAt !== null ? ", ended after " + endedAt + "s" : ""}` : "no mic track";
       throw new Error(`The recording came back empty (${blob.size} bytes, ${blob.type || "unknown type"}, ${ts}). Close other apps that use the microphone, then try again.`);
     }
     const AC = window.AudioContext || window.webkitAudioContext;
-    const ac = new AC();
+    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    // Offline context: decodes without opening a live audio session (which can disturb the mic on iOS).
+    const ac = OAC ? new OAC(1, 1, 44100) : new AC();
     try {
       const bytes = await blob.arrayBuffer();
       // Callback form: older Safari has no promise version.
@@ -131,61 +137,73 @@
     } catch (e) {
       throw new Error(`Couldn't read the recording (${blob.size} bytes, ${blob.type || "unknown type"}): ${e && e.message ? e.message : "decode failed"}`);
     } finally {
-      ac.close();
+      try { if (ac.close) ac.close(); } catch (_) { /* offline contexts can't be closed */ }
     }
   }
 
+  // Running from the iPhone Home Screen (standalone). There iOS is strict about audio sessions:
+  // building a Web Audio graph next to the mic ends the mic stream, so we only use MediaRecorder.
+  const isStandalone = () =>
+    navigator.standalone === true || (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+
   async function recordSample(seconds) {
-    // Create and resume the AudioContext synchronously inside the tap: iOS only allows it then.
     const AC = window.AudioContext || window.webkitAudioContext;
-    let ctx = new AC();
-    try { ctx.resume(); } catch (_) { /* resumed again below */ }
+    const standalone = isStandalone();
+    // Create and resume the AudioContext synchronously inside the tap: iOS only allows it then.
+    let ctx = null;
+    if (!standalone) {
+      ctx = new AC();
+      try { ctx.resume(); } catch (_) { /* resumed again below */ }
+    }
+    const closeCtx = () => { try { if (ctx) ctx.close(); } catch (_) { /* already closed */ } };
 
     const getMic = () => navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      audio: standalone ? true : { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
     const gum = getMic();
     let stream;
     try {
       stream = await withTimeout(gum, 30000);
     } catch (e) {
-      ctx.close();
+      closeCtx();
       throw e;
     }
     if (stream === "timeout") {
       gum.then((s) => s.getTracks().forEach((t) => t.stop()), () => {});
-      ctx.close();
+      closeCtx();
       throw new Error("The microphone permission prompt didn't respond. Check your browser's site settings for the microphone.");
     }
-    // In an app saved to the iPhone Home Screen, iOS ends the mic stream right after the permission
-    // prompt (the page is briefly paused). Permission is already granted by then, so ask again
-    // for a fresh stream, which does not prompt.
+    // iOS can end the mic stream right after the permission prompt (the page is briefly paused).
+    // Permission is already granted by then, so ask again for a fresh stream (no prompt).
     for (let i = 0; i < 3; i++) {
       await sleep(400);
       const t = stream.getAudioTracks()[0];
       if (t && t.readyState === "live") break;
       stream.getTracks().forEach((x) => x.stop());
-      try { stream = await withTimeout(getMic(), 10000); } catch (e) { ctx.close(); throw e; }
-      if (stream === "timeout") { ctx.close(); throw new Error("The microphone didn't start. Close and reopen the app, then try again."); }
+      try { stream = await withTimeout(getMic(), 10000); } catch (e) { closeCtx(); throw e; }
+      if (stream === "timeout") { closeCtx(); throw new Error("The microphone didn't start. Close and reopen the app, then try again."); }
     }
 
     try {
-      if (ctx.state !== "running") await withTimeout(ctx.resume(), 1500); // never wait forever on this
-      if (ctx.state !== "running") {
-        // iOS can leave the context suspended/interrupted when the mic switches on. While the
-        // mic is live, a fresh context is allowed to start, so replace it.
-        try { ctx.close(); } catch (_) { /* already closed */ }
-        ctx = new AC();
-        await withTimeout(ctx.resume(), 1500);
-      }
       let via = "web-audio";
-      let rec = await recordPcm(ctx, stream, seconds);
+      let rec = null;
+      if (ctx) {
+        if (ctx.state !== "running") await withTimeout(ctx.resume(), 1500); // never wait forever on this
+        if (ctx.state !== "running") {
+          // iOS can leave the context suspended/interrupted when the mic switches on. While the
+          // mic is live, a fresh context is allowed to start, so replace it.
+          closeCtx();
+          ctx = new AC();
+          await withTimeout(ctx.resume(), 1500);
+        }
+        rec = await recordPcm(ctx, stream, seconds);
+      }
       if (!rec) {
-        via = "media-recorder";
+        via = standalone ? "media-recorder (home screen)" : "media-recorder";
         rec = await recordWithMediaRecorder(stream, seconds);
       }
       const got = rec.total / rec.rate;
-      const diag = `${got.toFixed(1)}s of ${seconds}s, via ${via}, audio ${ctx.state}`;
+      const diag = `${got.toFixed(1)}s of ${seconds}s, via ${via}${ctx ? ", audio " + ctx.state : ""}`;
       if (got < seconds * 0.5) {
         throw new Error(`The recording came back short (${diag}). Check that no other app is using the microphone, then try again.`);
       }
@@ -196,7 +214,7 @@
       return blob;
     } finally {
       stream.getTracks().forEach((t) => t.stop());
-      ctx.close();
+      closeCtx();
     }
   }
 
