@@ -92,19 +92,27 @@
   // Method 2: MediaRecorder, decoded to raw samples by the browser itself.
   async function recordWithMediaRecorder(stream, seconds) {
     if (!window.MediaRecorder) throw new Error("This browser can't record audio.");
-    const options = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm", "audio/ogg;codecs=opus"];
+    // Safari (iPhone) can *record* WebM but then often returns an empty file, and can't always decode it.
+    // Its native AAC/MP4 is the reliable choice there; Chrome/Firefox keep WebM/Ogg first.
+    const isSafari = /^((?!chrome|android|crios|fxios).)*(safari|iphone|ipad)/i.test(navigator.userAgent);
+    const options = isSafari
+      ? ["audio/mp4", "audio/aac", "audio/webm;codecs=opus", "audio/webm"]
+      : ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
     const mime = options.find((m) => MediaRecorder.isTypeSupported(m)) || "";
     const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
     const parts = [];
     rec.ondataavailable = (e) => e.data && e.data.size && parts.push(e.data);
     const stopped = new Promise((r) => (rec.onstop = r));
-    rec.start();
+    rec.start(1000); // timeslice: Safari may otherwise hand back nothing at stop()
     await sleep(seconds * 1000);
+    try { rec.requestData(); } catch (_) { /* not supported */ }
     rec.stop();
     await withTimeout(stopped, 3000);
     const blob = new Blob(parts, { type: rec.mimeType || mime });
     if (blob.size < 1000) {
-      throw new Error(`The recording came back empty (${blob.size} bytes, ${blob.type || "unknown type"}).`);
+      const t = stream.getAudioTracks()[0];
+      const ts = t ? `mic ${t.readyState}${t.muted ? ", muted by the system" : ""}` : "no mic track";
+      throw new Error(`The recording came back empty (${blob.size} bytes, ${blob.type || "unknown type"}, ${ts}). Close other apps that use the microphone, then try again.`);
     }
     const AC = window.AudioContext || window.webkitAudioContext;
     const ac = new AC();
@@ -130,7 +138,7 @@
   async function recordSample(seconds) {
     // Create and resume the AudioContext synchronously inside the tap: iOS only allows it then.
     const AC = window.AudioContext || window.webkitAudioContext;
-    const ctx = new AC();
+    let ctx = new AC();
     try { ctx.resume(); } catch (_) { /* resumed again below */ }
 
     const gum = navigator.mediaDevices.getUserMedia({
@@ -151,6 +159,13 @@
 
     try {
       if (ctx.state !== "running") await withTimeout(ctx.resume(), 1500); // never wait forever on this
+      if (ctx.state !== "running") {
+        // iOS can leave the context suspended/interrupted when the mic switches on. While the
+        // mic is live, a fresh context is allowed to start, so replace it.
+        try { ctx.close(); } catch (_) { /* already closed */ }
+        ctx = new AC();
+        await withTimeout(ctx.resume(), 1500);
+      }
       let via = "web-audio";
       let rec = await recordPcm(ctx, stream, seconds);
       if (!rec) {
