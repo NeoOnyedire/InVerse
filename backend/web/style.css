@@ -59,6 +59,7 @@ h1 span { color: var(--accent); }
   min-height: 0;        /* let the pane shrink and scroll inside the flex column */
   position: relative;   /* offsetParent for centering the current line */
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 0 4px;
   scroll-behavior: smooth;
   mask-image: linear-gradient(transparent, #000 18%, #000 82%, transparent);
@@ -67,16 +68,25 @@ h1 span { color: var(--accent); }
 /* Spacers (not padding) so the pane can shrink on small screens yet still
    let the first and last lines scroll to the middle. */
 .lyrics::before, .lyrics::after { content: ""; display: block; height: 30vh; }
+/* Every line has the SAME font size, weight and wrap width, so nothing reflows when the active line
+   changes. The current line is emphasised with transform/colour only (no layout change): it is
+   scaled up from the left edge, and lines wrap at 1/1.2 of the width so the scaled line still fits. */
 .line {
   padding: 8px 6px;
   font-size: 1.2rem;
+  font-weight: 700;
   line-height: 1.35;
   color: var(--dim);
   border-radius: 10px;
-  transition: color .25s, transform .25s, font-size .25s;
+  width: 83.33%;
+  transform-origin: left center;
+  transform: scale(1);
+  transition: color .3s ease, transform .3s ease;
+  will-change: transform;
 }
 .line.past { color: #5d5b78; }
-.line.current { color: var(--text); font-size: 1.55rem; font-weight: 800; }
+.line.next { color: #a9a7c6; }               /* the upcoming line is pre-lit, so the change is gradual */
+.line.current { color: var(--text); transform: scale(1.2); }
 .line:empty::before { content: "♪"; color: var(--dim); }
 
 .bottom { padding: 6px 0 18px; text-align: center; }

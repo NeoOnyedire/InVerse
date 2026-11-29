@@ -373,6 +373,7 @@
         lineEls.forEach((d, i) => {
           d.classList.toggle("current", i === idx);
           d.classList.toggle("past", i < idx);
+          d.classList.toggle("next", i === idx + 1);
         });
         if (idx >= 0) {
           // Scroll only the lyrics pane (scrollIntoView can scroll the whole page).
