@@ -37,7 +37,6 @@ async def get_lyrics(title: str = "", artist: str = "", id: int | None = None):
     if id is None and not title:
         raise HTTPException(400, detail="Provide a title or an id")
     try:
-        lines = await lyrics.fetch_timed_lyrics(title, artist, id)
+        return await lyrics.fetch_timed_lyrics(title, artist, id)
     except Exception as e:
         raise HTTPException(502, detail=f"Lyrics lookup failed: {e}")
-    return {"lines": lines}

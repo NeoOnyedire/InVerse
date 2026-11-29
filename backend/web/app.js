@@ -5,6 +5,9 @@
     title: $("title"), artist: $("artist"), lyrics: $("lyrics"), status: $("status"),
     listen: $("listen"), install: $("install"), iosHint: $("iosHint"),
     back: $("nudgeBack"), fwd: $("nudgeFwd"), start: $("start"),
+    back5: $("nudgeBack5"), fwd5: $("nudgeFwd5"), jumpbar: $("jumpbar"),
+    prevSec: $("prevSec"), nextSec: $("nextSec"), chorusOnly: $("chorusOnly"),
+    versionsBtn: $("versionsBtn"), versions: $("versions"),
     form: $("searchForm"), q: $("q"), results: $("results"),
   };
 
@@ -15,6 +18,10 @@
   let nudge = 0;           // user correction (s)
   let raf = null;
   let current = -1;
+  let currentSong = null;  // {id, title, artist, duration} of the lyrics version shown
+  let sections = [];       // line indexes where a verse/chorus/bridge starts
+  let repeated = [];       // per line: does this line's text occur 2+ times in the song?
+  let chorusMode = false;  // jump buttons only visit repeated (chorus-like) sections
 
   function setStatus(msg, isError = false) {
     el.status.textContent = msg || "";
@@ -201,24 +208,79 @@
       const d = document.createElement("div");
       d.className = "line";
       d.textContent = l.text;
+      if (l.time !== null) {
+        // Tap the line you are hearing to sync from there.
+        d.setAttribute("role", "button");
+        d.tabIndex = 0;
+        d.addEventListener("click", () => jumpToLine(i));
+        d.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); jumpToLine(i); }
+        });
+      }
       el.lyrics.appendChild(d);
       return d;
     });
     current = -1;
+    ({ starts: sections, repeated } = computeSections(lines));
+  }
+
+  // ---- Sections (verse / chorus / bridge) ------------------------------
+  // LRCLIB has no section labels, so we infer them: a blank line starts a new section,
+  // and so does a change between "lines that repeat elsewhere in the song" (chorus-like)
+  // and "lines that don't" (verse-like).
+  const normLine = (t) => t.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, "").replace(/\s+/g, " ").trim();
+
+  function computeSections(ls) {
+    const counts = new Map();
+    ls.forEach((l) => { const k = normLine(l.text); if (k) counts.set(k, (counts.get(k) || 0) + 1); });
+    // Needs 3+ DIFFERENT words, so filler like "yeah yeah" or "oh oh oh" doesn't count as a chorus
+    const rep = ls.map((l) => {
+      const k = normLine(l.text);
+      return !!k && counts.get(k) >= 2 && new Set(k.split(" ")).size >= 3;
+    });
+    // A lone repeated line (an echo inside a verse) isn't a chorus: need 2+ in a row.
+    for (let i = 0; i < rep.length; ) {
+      if (!rep[i]) { i++; continue; }
+      let j = i;
+      while (j < rep.length && rep[j]) j++;
+      if (j - i < 2) rep[i] = false;
+      i = j;
+    }
+    const starts = [];
+    let prevBlank = true;
+    let prevRep = null;
+    ls.forEach((l, i) => {
+      if (!normLine(l.text)) { prevBlank = true; return; }
+      if (prevBlank || (prevRep !== null && rep[i] !== prevRep)) starts.push(i);
+      prevBlank = false;
+      prevRep = rep[i];
+    });
+    // Merge slivers: a "section" of a single line is noise, so fold it into the previous one.
+    const kept = [];
+    starts.forEach((st, k) => {
+      const end = k + 1 < starts.length ? starts[k + 1] : ls.length;
+      const size = ls.slice(st, end).filter((l) => normLine(l.text)).length;
+      if (kept.length === 0 || size >= 2) kept.push(st);
+    });
+    return { starts: kept, repeated: rep };
   }
 
   function position() {
     return anchorPos + (performance.now() - anchorAt) / 1000 + nudge;
   }
 
+  function lineIndexAt(pos) {
+    let idx = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].time !== null && lines[i].time <= pos) idx = i; else if (lines[i].time > pos) break;
+    }
+    return idx;
+  }
+
   function tick() {
     const synced = lines.length && lines[0].time !== null;
     if (synced) {
-      const pos = position();
-      let idx = -1;
-      for (let i = 0; i < lines.length; i++) {
-        if (lines[i].time <= pos) idx = i; else break;
-      }
+      const idx = lineIndexAt(position());
       if (idx !== current) {
         current = idx;
         lineEls.forEach((d, i) => {
@@ -242,16 +304,129 @@
     anchorPos = startPos;
     anchorAt = performance.now();
     nudge = 0;
+    current = -2; // force the highlight to redraw even if the same line is current
     const synced = lines.length && lines[0].time !== null;
-    el.back.hidden = el.fwd.hidden = !synced;
+    el.back.hidden = el.fwd.hidden = el.back5.hidden = el.fwd5.hidden = !synced;
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(tick);
+  }
+
+  function jumpToLine(i) {
+    if (lines[i].time === null) return;
+    startSync(lines[i].time);
+    el.start.textContent = "↺ Restart";
+    setStatus("Synced to the line you tapped.");
+  }
+
+  function jumpSection(dir) {
+    const all = chorusMode ? sections.filter((i) => repeated[i]) : sections;
+    if (!all.length) {
+      setStatus(chorusMode ? "No repeated chorus found in these lyrics." : "No sections found in these lyrics.");
+      return;
+    }
+    const idx = raf === null ? -1 : lineIndexAt(position());
+    let target;
+    if (dir > 0) {
+      target = all.find((i) => i > idx);
+    } else if (idx < 0) {
+      target = all[0];
+    } else {
+      // Like a music player: first press goes to the start of this section, again for the one before.
+      const here = all.filter((i) => i <= idx).pop();
+      if (here !== undefined && lines[idx].time - lines[here].time > 3) {
+        target = here;
+      } else {
+        const before = all.filter((i) => i < (here === undefined ? 0 : here));
+        target = before.length ? before[before.length - 1] : (here === undefined ? all[0] : here);
+      }
+    }
+    if (target === undefined) { setStatus(chorusMode ? "That's the last chorus." : "That's the last section."); return; }
+    startSync(lines[target].time);
+    el.start.textContent = "↺ Restart";
+    const what = chorusMode ? "chorus" : "section";
+    setStatus(`Jumped to the ${dir > 0 ? "next" : "previous"} ${what}. Tap a line to fine-tune.`);
+  }
+
+  function updateControls() {
+    const have = lines.length > 0;
+    const timed = have && lines[0].time !== null;
+    el.jumpbar.hidden = !have;
+    el.prevSec.hidden = el.nextSec.hidden = el.chorusOnly.hidden = !timed;
+    el.versionsBtn.hidden = !currentSong;
+  }
+
+  // ---- Versions (original / remix / live...) ---------------------------
+  const fmtDuration = (s) => (s ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}` : "");
+
+  async function toggleVersions() {
+    if (!el.versions.hidden) { el.versions.hidden = true; return; }
+    if (!currentSong) return;
+    el.results.hidden = true;
+    setStatus("Finding other versions…");
+    try {
+      const q = `${currentSong.artist || ""} ${currentSong.title || ""}`.trim();
+      const { results } = await searchTracks(q);
+      el.versions.replaceChildren();
+      results.forEach((it) => {
+        const li = document.createElement("li");
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "result";
+        const isCurrent = it.id === currentSong.id;
+        b.textContent = (isCurrent ? "✓ " : "") + it.title;
+        const small = document.createElement("small");
+        small.textContent = [it.artist, it.album, fmtDuration(it.duration), it.synced ? "timed" : "text only"]
+          .filter(Boolean).join(" · ");
+        b.appendChild(small);
+        b.addEventListener("click", () => switchVersion(it));
+        li.appendChild(b);
+        el.versions.appendChild(li);
+      });
+      el.versions.hidden = !results.length;
+      setStatus(results.length
+        ? "Pick the version you're hearing. Lengths help: a remix is usually longer or shorter."
+        : "No other versions found.");
+    } catch (e) {
+      setStatus(e.message, true);
+    }
+  }
+
+  async function switchVersion(item) {
+    el.versions.hidden = true;
+    const wasRunning = raf !== null && lines.length > 0 && lines[0].time !== null;
+    const pos = wasRunning ? position() : null;   // keep your place in the song
+    setStatus("Switching version…");
+    try {
+      const lyr = await getLyricsById(item.id);
+      lines = lyr.lines || [];
+      currentSong = lyr.meta || item;
+      el.title.textContent = currentSong.title || item.title;
+      el.artist.textContent = currentSong.artist || item.artist || "";
+      renderLyrics();
+      updateControls();
+      if (!lines.length) { stopSync(); setStatus("No lyrics for that version."); return; }
+      if (pos !== null && lines[0].time !== null) {
+        startSync(pos);
+        setStatus("Switched version. Tap a line to re-sync if it's off.");
+      } else if (lines[0].time !== null) {
+        el.start.hidden = false;
+        setStatus("Switched version. Tap the line you're hearing, or press play and tap Start.");
+      } else {
+        stopSync();       // untimed: nothing to sync, so hide the sync controls
+        updateControls(); // but keep the Versions button available
+        setStatus("Switched version. These lyrics aren't timed.");
+      }
+    } catch (e) {
+      setStatus(e.message, true);
+    }
   }
 
   function stopSync() {
     cancelAnimationFrame(raf);
     raf = null;
-    el.back.hidden = el.fwd.hidden = el.start.hidden = true;
+    el.back.hidden = el.fwd.hidden = el.back5.hidden = el.fwd5.hidden = el.start.hidden = true;
+    el.jumpbar.hidden = true;
+    el.versions.hidden = true;
   }
 
   // ---- Search (free, no recognition service needed) -------------------
@@ -282,13 +457,15 @@
     try {
       const lyr = await getLyricsById(item.id);
       lines = lyr.lines || [];
+      currentSong = lyr.meta || item;
       renderLyrics();
       el.lyrics.scrollTop = 0;
+      updateControls();
       if (!lines.length) { setStatus("No lyrics found for this song."); return; }
       if (lines[0].time === null) { setStatus("Lyrics aren't timed for this song."); return; }
       el.start.textContent = "▶ Start lyrics";
       el.start.hidden = false;
-      setStatus("Press play on your music, then tap Start.");
+      setStatus("Tap the line you're hearing, or press play and tap Start.");
     } catch (e) {
       setStatus(e.message, true);
     }
@@ -311,7 +488,7 @@
   el.start.addEventListener("click", () => {
     startSync(0);
     el.start.textContent = "↺ Restart";
-    setStatus("Use ± if the lyrics drift.");
+    setStatus("Wrong spot? Tap the line you're hearing, or use the section buttons.");
   });
 
   // ---- Main flow -------------------------------------------------------
@@ -343,7 +520,9 @@
       setStatus("Fetching lyrics…");
       const lyr = await getLyrics(song.title, song.artist);
       lines = lyr.lines || [];
+      currentSong = lyr.meta || { id: null, title: song.title, artist: song.artist, duration: null };
       renderLyrics();
+      updateControls();
       if (!lines.length) { setStatus("No lyrics found for this song."); return; }
 
       // Matched position is where the sample began; add the sample length
@@ -352,7 +531,7 @@
         (performance.now() - startedAt) / 1000;
       startSync(posNow);
       setStatus(lines[0].time === null ? "Lyrics aren't timed for this song." :
-        "Use ± if the lyrics drift.");
+        "Wrong spot? Tap the line you're hearing, or use the section buttons.");
     } catch (e) {
       setStatus(e.name === "NotAllowedError" ? "Microphone access was blocked." : e.message, true);
     } finally {
@@ -364,6 +543,16 @@
   el.listen.addEventListener("click", listen);
   el.back.addEventListener("click", () => { nudge -= 0.5; });
   el.fwd.addEventListener("click", () => { nudge += 0.5; });
+  el.back5.addEventListener("click", () => { nudge -= 5; });
+  el.fwd5.addEventListener("click", () => { nudge += 5; });
+  el.prevSec.addEventListener("click", () => jumpSection(-1));
+  el.nextSec.addEventListener("click", () => jumpSection(1));
+  el.chorusOnly.addEventListener("click", () => {
+    chorusMode = !chorusMode;
+    el.chorusOnly.setAttribute("aria-pressed", String(chorusMode));
+    el.chorusOnly.textContent = chorusMode ? "Choruses only ✓" : "Choruses only";
+  });
+  el.versionsBtn.addEventListener("click", toggleVersions);
 
   // ---- Install ---------------------------------------------------------
   let deferredPrompt = null;

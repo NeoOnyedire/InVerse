@@ -47,23 +47,45 @@ async def search_tracks(query: str, limit: int = 8):
     return results[:limit]
 
 
+def _norm(text: str) -> str:
+    return re.sub(r"[^\w ]+", "", (text or "").lower()).strip()
+
+
+def _meta(r: dict) -> dict:
+    return {
+        "id": r.get("id"),
+        "title": r.get("trackName"),
+        "artist": r.get("artistName"),
+        "album": r.get("albumName"),
+        "duration": r.get("duration"),
+    }
+
+
+def _result(record: dict) -> dict:
+    return {"lines": _to_lines(record), "meta": _meta(record)}
+
+
 async def fetch_timed_lyrics(title: str = "", artist: str = "", track_id: int | None = None):
+    """Returns {"lines": [...], "meta": {id, title, artist, album, duration} | None}.
+    meta says WHICH version of the song the lyrics are for, so the app can offer others."""
+    empty = {"lines": [], "meta": None}
     async with httpx.AsyncClient(timeout=15, headers=HEADERS) as client:
         if track_id is not None:
             resp = await client.get(f"{LRCLIB}/get/{track_id}")
             if resp.status_code == 404:
-                return []
+                return empty
             resp.raise_for_status()
-            return _to_lines(resp.json())
+            return _result(resp.json())
 
         resp = await client.get(f"{LRCLIB}/get", params={"track_name": title, "artist_name": artist})
         if resp.status_code != 404:
             resp.raise_for_status()
-            return _to_lines(resp.json())
+            return _result(resp.json())
 
-        # Exact match failed (e.g. "Song (feat. X)"): fall back to a fuzzy search.
+        # Exact match failed (e.g. "Song (feat. X)" or a remix): fuzzy search. Prefer timed
+        # lyrics, then an identical title, so we don't pick a remix when the original exists.
         resp = await client.get(f"{LRCLIB}/search", params={"q": f"{artist} {title}".strip()})
         resp.raise_for_status()
         candidates = [r for r in resp.json() if not r.get("instrumental")]
-        candidates.sort(key=lambda r: not r.get("syncedLyrics"))
-        return _to_lines(candidates[0]) if candidates else []
+        candidates.sort(key=lambda r: (not r.get("syncedLyrics"), _norm(r.get("trackName")) != _norm(title)))
+        return _result(candidates[0]) if candidates else empty

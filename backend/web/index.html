@@ -67,6 +67,7 @@
       <button class="ghost" type="submit">Search</button>
     </form>
     <ul id="results" class="results" hidden></ul>
+    <ul id="versions" class="results" hidden aria-label="Other versions"></ul>
 
     <section id="song" class="song" aria-live="polite">
       <div id="title" class="title">Listen or search</div>
@@ -79,7 +80,14 @@
     <footer class="bottom">
       <div id="status" class="status" role="status"></div>
       <button id="start" class="ghost start" type="button" hidden>▶ Start lyrics</button>
+      <div id="jumpbar" class="jumpbar" hidden>
+        <button id="prevSec" class="ghost small" type="button" hidden>◀ Section</button>
+        <button id="nextSec" class="ghost small" type="button" hidden>Section ▶</button>
+        <button id="chorusOnly" class="ghost small" type="button" aria-pressed="false" hidden>Choruses only</button>
+        <button id="versionsBtn" class="ghost small" type="button" hidden>Versions</button>
+      </div>
       <div class="controls">
+        <button id="nudgeBack5" class="ghost small" hidden aria-label="Lyrics 5 seconds earlier">−5s</button>
         <button id="nudgeBack" class="ghost small" hidden aria-label="Lyrics earlier">−0.5s</button>
         <button id="listen" class="listen" aria-label="Listen and recognize">
           <svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true">
@@ -87,6 +95,7 @@
           </svg>
         </button>
         <button id="nudgeFwd" class="ghost small" hidden aria-label="Lyrics later">+0.5s</button>
+        <button id="nudgeFwd5" class="ghost small" hidden aria-label="Lyrics 5 seconds later">+5s</button>
       </div>
       <p id="iosHint" class="hint" hidden>To install: tap Share, then “Add to Home Screen”.</p>
     </footer>

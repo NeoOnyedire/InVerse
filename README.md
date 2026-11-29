@@ -7,6 +7,13 @@ Google sign-in and a public reviews page.
   ([ShazamIO](https://github.com/shazamio/ShazamIO)), then follows along with timed lyrics.
 - **Search:** type a song or artist, pick a result, press play on your music and tap
   Start. Lyrics come from [LRCLIB](https://lrclib.net).
+- **Fixing the position** (wrong chorus, wrong version):
+  - tap the lyric line you're hearing to sync from there;
+  - **◀ Section / Section ▶** jump between verses, choruses and bridges, and **Choruses only**
+    makes them visit just the repeated (chorus-like) sections;
+  - **Versions** lists other LRCLIB entries for the song (original, remix, live) with their lengths;
+    switching keeps your place;
+  - ±0.5s and ±5s buttons nudge the timing. Tapping the mic again mid-song re-syncs from the audio.
 - **Reviews:** sign in with Google and rate/review InVerse. One review per person
   (posting again edits it). Only first name + last initial + profile picture are stored,
   never the email address.
@@ -62,6 +69,10 @@ Then set the three environment variables above. On iPhone use Share, then "Add t
 ## Known limits
 - ShazamIO is an unofficial client for Shazam's service and can break or be blocked at
   any time. Search always works as a fallback.
-- Lyric timing after "Listen" is approximate; use the -0.5s / +0.5s buttons.
+- Lyric timing after "Listen" is approximate; tap a line to re-sync.
+- LRCLIB has no section labels. Sections are inferred from blank lines and repeated lines, so they
+  can be wrong (a chorus with one changed line may split, a song with no repeats has no chorus,
+  and a bridge is just "a section"). Remixes with a different structure can't be aligned
+  automatically: pick the matching version or tap a line.
 - Reviews are not moderated. Comments are shown as plain text (never as HTML) and limited to
   1000 characters, but there is no report/remove tool yet. Remove a review in the database if needed.
