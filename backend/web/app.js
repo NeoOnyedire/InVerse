@@ -141,9 +141,10 @@
     let ctx = new AC();
     try { ctx.resume(); } catch (_) { /* resumed again below */ }
 
-    const gum = navigator.mediaDevices.getUserMedia({
+    const getMic = () => navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
+    const gum = getMic();
     let stream;
     try {
       stream = await withTimeout(gum, 30000);
@@ -155,6 +156,17 @@
       gum.then((s) => s.getTracks().forEach((t) => t.stop()), () => {});
       ctx.close();
       throw new Error("The microphone permission prompt didn't respond. Check your browser's site settings for the microphone.");
+    }
+    // In an app saved to the iPhone Home Screen, iOS ends the mic stream right after the permission
+    // prompt (the page is briefly paused). Permission is already granted by then, so ask again
+    // for a fresh stream, which does not prompt.
+    for (let i = 0; i < 3; i++) {
+      await sleep(400);
+      const t = stream.getAudioTracks()[0];
+      if (t && t.readyState === "live") break;
+      stream.getTracks().forEach((x) => x.stop());
+      try { stream = await withTimeout(getMic(), 10000); } catch (e) { ctx.close(); throw e; }
+      if (stream === "timeout") { ctx.close(); throw new Error("The microphone didn't start. Close and reopen the app, then try again."); }
     }
 
     try {
