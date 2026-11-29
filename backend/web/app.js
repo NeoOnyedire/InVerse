@@ -370,7 +370,7 @@
       el.versions.replaceChildren();
       // timed first, then plain originals before remixes / live / acoustic...
       results.sort((a, b) => (Number(b.synced) - Number(a.synced)) ||
-        (Number(splitVersion(a.title).marked) - Number(splitVersion(b.title).marked)));
+        (Number(!!a.variant) - Number(!!b.variant)));
       results.forEach((it) => {
         const li = document.createElement("li");
         const b = document.createElement("button");
@@ -396,69 +396,46 @@
   }
 
   // ---- "Heard a remix, but you're playing the original" ----------------------
-  // Remixes often reuse the original's audio, so Shazam may name the remix. We spot version
-  // words in the title and offer the original in one tap (and remember the choice).
-  const VERSION_RE = /\b(remix|rmx|re-?work|live|acoustic|sped up|slowed|instrumental|edit|version|mix|cover)\b/i;
-  const FEAT_BRACKET_RE = /^[(\[]\s*(feat|ft|featuring)\b/i;
-  // "(Original Mix)" / "Original Version" name the original, not an alternate take.
-  const isVersionWord = (t) => VERSION_RE.test(t) && !/\boriginal\b/i.test(t);
+  // Remixes often reuse the original's audio, so Shazam may name the remix. The SERVER spots version
+  // words (remix, live, acoustic... in the title or album) and finds the original; we offer it in one tap.
   const PREF_KEY = "inverse.preferOriginal";
-  let recognized = null; // {song, meta, v} for the last Listen
+  let recognized = null; // {song, meta, getPos} for the last Listen
 
-  function splitVersion(title) {
-    let marked = false;
-    let base = (title || "").replace(/[(\[][^)\]]*[)\]]/g, (m) => {
-      if (isVersionWord(m)) { marked = true; return " "; }
-      if (FEAT_BRACKET_RE.test(m)) return " ";
-      return m;
-    });
-    base = base.replace(/\s[-–—]\s.*$/, (m) => { if (isVersionWord(m)) { marked = true; return ""; } return m; });
-    return { base: base.replace(/\s+/g, " ").trim(), marked };
-  }
-  const primaryArtist = (a) => (a || "").split(/\s*(?:,|&|\bfeat\.?|\bft\.?|\bx\b|\bwith\b)\s*/i)[0].trim();
   const prefersOriginal = () => { try { return localStorage.getItem(PREF_KEY) === "1"; } catch (_) { return false; } };
   const setPrefersOriginal = (on) => {
     try { if (on) localStorage.setItem(PREF_KEY, "1"); else localStorage.removeItem(PREF_KEY); } catch (_) { /* storage blocked */ }
   };
-
-  async function findOriginal(rec) {
-    const who = normLine(primaryArtist(rec.song.artist));
-    const { results } = await searchTracks(`${primaryArtist(rec.song.artist)} ${rec.v.base}`.trim());
-    const want = normLine(rec.v.base);
-    const hits = results.filter((r) => {
-      const sv = splitVersion(r.title);
-      return r.synced && !sv.marked && normLine(sv.base) === want;
-    });
-    hits.sort((a, b) => Number(normLine(b.artist || "").includes(who)) - Number(normLine(a.artist || "").includes(who)));
-    return hits[0] || null;
-  }
+  const isVariant = (song) => !!(song && song.variant && song.variant.is_variant);
 
   function paintVersionHint(showingOriginal) {
     const r = recognized;
-    if (!r || !r.v.marked) { el.vhint.hidden = true; return; }
+    if (!r || !isVariant(r.song)) { el.vhint.hidden = true; return; }
+    const kind = r.song.variant.kind || "different version";
     el.vhint.hidden = false;
     el.vhintText.textContent = showingOriginal
-      ? `Heard “${r.song.title}”. Showing the original.`
-      : `Heard “${r.song.title}”. Playing the original?`;
+      ? `Heard “${r.song.title}” (${kind}). Showing the original.`
+      : `Heard “${r.song.title}” (${kind}). Playing the original?`;
     el.vhintBtn.textContent = showingOriginal ? "Use heard version" : "Use original";
     el.vhintBtn.dataset.mode = showingOriginal ? "revert" : "original";
   }
 
   async function showVersionHint(song, meta, getPos) {
-    recognized = { song, meta, v: splitVersion(song.title), getPos };
+    recognized = { song, meta, getPos };
     paintVersionHint(false);
-    if (recognized.v.marked && prefersOriginal()) await applyOriginal(true, getPos);
+    // Auto-switch only when the person chose that before AND the match is certain (not a guess).
+    if (isVariant(song) && prefersOriginal()) await applyOriginal(true, getPos);
   }
 
   async function applyOriginal(auto, getPos) {
     setStatus("Looking for the original…");
     try {
-      const item = await findOriginal(recognized);
-      if (!item) { setStatus("Couldn't find the original with timed lyrics. Try Versions."); return; }
-      // No sync running yet (the heard version had no lyrics)? Use the position Shazam gave us,
-      // which keeps advancing in real time. If a clock is running, the switch keeps that one instead.
+      const s = recognized.song;
+      const q = new URLSearchParams({ title: s.title || "", artist: s.artist || "", album: s.album || "" });
+      const res = await api(`/api/original?${q}`);
+      if (!res.found) { setStatus("Couldn't find the original. Try Versions to pick one.", true); return; }
+      if (auto && res.original.match !== "exact") { setStatus("Not sure which is the original. Tap “Use original” to confirm."); return; }
       const pos = getPos || (raf === null ? recognized.getPos : undefined);
-      await switchVersion(item, pos);
+      await switchVersion(res.original, pos);
       if (!auto) setPrefersOriginal(true);
       paintVersionHint(true);
     } catch (e) {
@@ -618,6 +595,7 @@
       const startedAt = performance.now();
       el.title.textContent = song.title;
       el.artist.textContent = song.artist;
+      console.info("InVerse heard:", song);
 
       setStatus("Fetching lyrics…");
       const lyr = await getLyrics(song.title, song.artist);

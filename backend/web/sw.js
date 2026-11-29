@@ -1,5 +1,5 @@
 // Cache the app shell so it opens instantly and offline; never cache the API.
-const CACHE = "inverse-shell-v3";
+const CACHE = "inverse-shell-v4";
 const SHELL = [
   "/", "/index.html", "/style.css", "/app.js", "/accounts.js", "/manifest.webmanifest",
   "/icons/Icon-192.png", "/icons/Icon-512.png",
@@ -25,7 +25,7 @@ self.addEventListener("fetch", (e) => {
   }
   // Network first so deploys show up; fall back to cache when offline.
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: "no-cache" })
       .then((res) => {
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(e.request, copy));

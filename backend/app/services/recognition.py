@@ -3,9 +3,21 @@ import binascii
 
 from shazamio import Shazam
 
+from app.services import versions
+
 
 class NoMatch(Exception):
     pass
+
+
+def _album(track: dict) -> str:
+    """Album name from Shazam's SONG section metadata ('' if absent)."""
+    for sec in track.get("sections") or []:
+        if sec.get("type") == "SONG":
+            for m in sec.get("metadata") or []:
+                if (m.get("title") or "").lower() == "album":
+                    return m.get("text") or ""
+    return ""
 
 
 async def recognize_song(base64_audio: str):
@@ -28,9 +40,14 @@ async def recognize_song(base64_audio: str):
 
     matches = result.get("matches") or []
     offset = matches[0].get("offset") if matches else None
+    album = _album(track)
+    info = versions.analyze_title(track.get("title") or "", track.get("subtitle") or "", album)
     return {
         "title": track.get("title"),
         "artist": track.get("subtitle"),
+        "album": album,
+        "variant": {"is_variant": info["is_variant"], "kind": info["kind"],
+                    "base_title": info["base_title"], "markers": info["markers"]},
         # Seconds into the song where the sample matched (None if unknown).
         "timecode": offset,
     }

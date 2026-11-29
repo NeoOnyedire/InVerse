@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.db import Review, User, get_db, now
 
+from app.build import BUILD
+
 router = APIRouter()
 
 
@@ -51,7 +53,7 @@ def require_user(user: User | None = Depends(current_user)) -> User:
 
 @router.get("/config")
 def config():
-    return {"google_client_id": google_client_id() or None}
+    return {"google_client_id": google_client_id() or None, "build": BUILD}
 
 
 class GoogleLogin(BaseModel):

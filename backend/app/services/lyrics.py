@@ -1,6 +1,8 @@
 import re
 import httpx
 
+from app.services import versions
+
 LRCLIB = "https://lrclib.net/api"
 HEADERS = {"User-Agent": "InVerse/0.1 (https://github.com/)"}
 _LRC_LINE = re.compile(r"^\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$")
@@ -41,6 +43,8 @@ async def search_tracks(query: str, limit: int = 8):
             "album": r.get("albumName"),
             "duration": r.get("duration"),
             "synced": bool(r.get("syncedLyrics")),
+            "variant": versions.analyze_title(r.get("trackName") or "", r.get("artistName") or "",
+                                              r.get("albumName") or "")["is_variant"],
         })
     # Prefer tracks with timed lyrics.
     results.sort(key=lambda r: not r["synced"])
@@ -87,5 +91,36 @@ async def fetch_timed_lyrics(title: str = "", artist: str = "", track_id: int | 
         resp = await client.get(f"{LRCLIB}/search", params={"q": f"{artist} {title}".strip()})
         resp.raise_for_status()
         candidates = [r for r in resp.json() if not r.get("instrumental")]
-        candidates.sort(key=lambda r: (not r.get("syncedLyrics"), _norm(r.get("trackName")) != _norm(title)))
+        want_variant = versions.analyze_title(title, artist)["is_variant"]
+        def _rank(r):
+            v = versions.analyze_title(r.get("trackName") or "", r.get("artistName") or "",
+                                       r.get("albumName") or "")["is_variant"]
+            return (not r.get("syncedLyrics"), _norm(r.get("trackName")) != _norm(title), v != want_variant)
+        candidates.sort(key=_rank)
         return _result(candidates[0]) if candidates else empty
+
+
+async def find_original(title: str, artist: str = "", album: str = ""):
+    """Look for the plain/original recording of a song whose title says remix/live/etc.
+    Returns {"found", "original", "info", "tried"}; original has id/title/artist/album/duration/synced/match."""
+    info = versions.analyze_title(title, artist, album)
+    primary = (versions.split_artists(artist) or [""])[0]
+    queries = []
+    for base in info["base_candidates"]:
+        queries += [f"{primary} {base}".strip(), base]
+    queries = list(dict.fromkeys(q for q in queries if q))
+    pool: dict = {}
+    async with httpx.AsyncClient(timeout=15, headers=HEADERS) as client:
+        for q in queries:
+            resp = await client.get(f"{LRCLIB}/search", params={"q": q})
+            resp.raise_for_status()
+            for r in resp.json():
+                pool.setdefault(r["id"], {
+                    "id": r["id"], "title": r.get("trackName"), "artist": r.get("artistName"),
+                    "album": r.get("albumName"), "duration": r.get("duration"),
+                    "synced": bool(r.get("syncedLyrics")), "instrumental": bool(r.get("instrumental")),
+                })
+    ranked = versions.rank_originals(list(pool.values()), info, artist)
+    best = ranked[0] if ranked else None
+    return {"found": best is not None, "original": best, "info": info, "tried": queries,
+            "others": ranked[1:4]}

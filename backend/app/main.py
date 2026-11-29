@@ -52,6 +52,15 @@ async def db_error(_: Request, exc: SQLAlchemyError):
     return JSONResponse(status_code=503, content={"detail": "Database unavailable, try again shortly"})
 
 
+@app.middleware("http")
+async def no_stale_files(request: Request, call_next):
+    """Phones kept running old JS from the HTTP cache. Make the browser revalidate site files."""
+    resp = await call_next(request)
+    if not request.url.path.startswith("/api"):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
 app.include_router(router, prefix="/api")
 app.include_router(accounts_router, prefix="/api")
 

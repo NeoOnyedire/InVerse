@@ -195,6 +195,7 @@
   async function refresh() {
     try {
       if (!cfg) cfg = await api("/api/config");
+      if (cfg.build) $("buildId").textContent = `Version ${cfg.build}`;
       const [who, data] = await Promise.all([api("/api/me"), api("/api/reviews")]);
       me = who.user;
       renderSummary(data);
@@ -269,6 +270,7 @@
   async function boot() {
     try {
       cfg = await api("/api/config");
+      console.info("InVerse build", cfg.build);
       me = (await api("/api/me")).user;
     } catch (_) { /* offline or server hiccup: just open the app */ }
     // Show the sign-in page first, unless: already signed in, signing in isn't set up,

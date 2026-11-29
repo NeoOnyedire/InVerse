@@ -40,3 +40,11 @@ async def get_lyrics(title: str = "", artist: str = "", id: int | None = None):
         return await lyrics.fetch_timed_lyrics(title, artist, id)
     except Exception as e:
         raise HTTPException(502, detail=f"Lyrics lookup failed: {e}")
+
+
+@router.get("/original")
+async def original(title: str, artist: str = "", album: str = ""):
+    try:
+        return await lyrics.find_original(title, artist, album)
+    except Exception as e:
+        raise HTTPException(502, detail=f"Original lookup failed: {e}")
