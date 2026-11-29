@@ -15,6 +15,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
   <link rel="stylesheet" href="style.css">
+  <!-- Google Search Console ownership (HTML tag method): paste the tag Google gives you here, e.g.
+  <meta name="google-site-verification" content="YOUR_TOKEN"> -->
 </head>
 <body>
   <main id="app" data-view="boot">
@@ -26,6 +28,12 @@
       <p class="auth-note">Sign in with Google to leave reviews. We only keep your first name, last initial and profile picture, never your email.</p>
       <button id="gateSkip" class="ghost" type="button">Continue without signing in</button>
       <div id="gateStatus" class="status" role="status">Loading…</div>
+      <div class="gate-about">
+        <p><strong>InVerse</strong> is a free web app that identifies a song from a short microphone clip or a search, then shows its lyrics in time with the music so you can follow along. You can sign in with Google to leave a public review of the app; we store only your first name, last initial and profile picture, never your email.</p>
+      </div>
+      <nav class="gate-links" aria-label="Legal">
+        <a href="/privacy">Privacy Policy</a>
+      </nav>
     </section>
 
     <header class="top">
@@ -104,6 +112,7 @@
         <button id="nudgeFwd5" class="ghost small" hidden aria-label="Lyrics 5 seconds later">+5s</button>
       </div>
       <p id="iosHint" class="hint" hidden>To install: tap Share, then “Add to Home Screen”.</p>
+      <p class="hint"><a href="/privacy">Privacy Policy</a></p>
     </footer>
   </main>
   <script src="app.js"></script>

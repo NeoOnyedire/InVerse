@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.sessions import SessionMiddleware
@@ -73,6 +73,12 @@ WEB_DIR = next(
     None,
 )
 if WEB_DIR:
+    @app.get("/privacy", include_in_schema=False)
+    @app.get("/privacy/", include_in_schema=False)
+    def privacy_policy():
+        # Public privacy policy page (required for Google sign-in verification).
+        return FileResponse(WEB_DIR / "privacy.html", media_type="text/html")
+
     app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
 else:
     log.error("web/ folder not found next to app/: the site itself can't be served.")

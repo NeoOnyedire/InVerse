@@ -170,7 +170,7 @@ a.ghost { text-decoration: none; display: inline-block; }
   justify-content: center; text-align: center; gap: 14px; padding: 0 8px;
 }
 #app[data-view="boot"] > .gate, #app[data-view="gate"] > .gate { display: flex; }
-#app[data-view="boot"] .gate > :not(.gate-logo):not(#gateStatus) { display: none; }
+#app[data-view="boot"] .gate > :not(.gate-logo):not(#gateStatus):not(.gate-about):not(.gate-links) { display: none; }
 .gate-logo { font-size: 2.8rem; font-weight: 800; letter-spacing: .02em; }
 .gate-logo span { color: var(--accent); }
 .gate-tag { color: var(--dim); margin: 0 0 8px; font-size: 1.05rem; }
@@ -191,3 +191,9 @@ a.ghost { text-decoration: none; display: inline-block; }
   background: var(--surface); border-radius: 12px; padding: 8px 12px; margin: 0 0 6px;
   font-size: .85rem; color: var(--dim); text-align: center;
 }
+
+/* ---- Static about text + legal links (visible to crawlers and people) ---- */
+.gate-about { max-width: 420px; color: var(--dim); font-size: .9rem; line-height: 1.5; }
+.gate-about p { margin: 0; }
+.gate-about strong { color: var(--text); }
+.gate-links a, .hint a { color: var(--dim); text-decoration: underline; }

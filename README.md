@@ -23,7 +23,6 @@ Google sign-in and a public reviews page.
 ## Layout
 - `backend/`  FastAPI + SQLAlchemy; also serves the web app from `backend/web/`
 - `backend/web/`  the PWA: plain HTML/CSS/JS, service worker, manifest, icons
-- `frontend/` the original Flutter prototype. Unused; safe to delete.
 
 ## Configuration (environment variables)
 | Variable | What | Needed for |

@@ -1,8 +1,8 @@
 // Cache the app shell so it opens instantly and offline; never cache the API.
-const CACHE = "inverse-shell-v4";
+const CACHE = "inverse-shell-v5";
 const SHELL = [
   "/", "/index.html", "/style.css", "/app.js", "/accounts.js", "/manifest.webmanifest",
-  "/icons/Icon-192.png", "/icons/Icon-512.png",
+  "/privacy", "/icons/Icon-192.png", "/icons/Icon-512.png",
 ];
 
 self.addEventListener("install", (e) => {
