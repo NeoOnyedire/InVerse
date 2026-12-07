@@ -3,3 +3,7 @@ __pycache__/
 .env
 *.pyc
 *.db
+.gradle/
+**/.gradle/
+**/build/
+local.properties
