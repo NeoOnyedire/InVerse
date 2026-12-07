@@ -728,7 +728,10 @@
         if (btn) btn.hidden = false;
         openInSafari();
       } else {
-        setStatus(e.name === "NotAllowedError" ? "Microphone access was blocked." : e.message, true);
+        const deniedMessage = e.name === "NotAllowedError"
+          ? "Microphone access was blocked. On Android, install InVerse from your browser menu, open it from your Home screen, and allow microphone access."
+          : e.message;
+        setStatus(deniedMessage, true);
       }
     } finally {
       el.listen.disabled = false;
