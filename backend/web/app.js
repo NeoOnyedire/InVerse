@@ -635,16 +635,21 @@
     }
   }
 
+  let searchGeneration = 0;
   el.form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    const generation = ++searchGeneration;
     const q = el.q.value.trim();
-    if (!q) return;
+    renderResults([]);
+    if (!q) { setStatus(""); return; }
     setStatus("Searching…");
     try {
       const { results } = await searchTracks(q);
+      if (generation !== searchGeneration) return;
       renderResults(results);
       setStatus(results.length ? "" : "No songs found.");
     } catch (e) {
+      if (generation !== searchGeneration) return;
       setStatus(e.message, true);
     }
   });
