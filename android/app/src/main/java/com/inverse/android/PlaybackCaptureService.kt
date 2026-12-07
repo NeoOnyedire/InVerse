@@ -1,10 +1,12 @@
 package com.inverse.android
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -108,6 +110,9 @@ class PlaybackCaptureService : Service() {
                 AudioFormat.ENCODING_PCM_16BIT,
             )
             if (minBuffer <= 0) throw IllegalStateException("This device does not support playback audio capture.")
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                throw SecurityException("Audio permission was revoked. Grant it again and retry.")
+            }
 
             recorder = AudioRecord.Builder()
                 .setAudioFormat(audioFormat)
