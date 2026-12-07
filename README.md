@@ -67,14 +67,33 @@ either the repo root or `backend/`:
 - Root = `backend/`: build `pip install -r requirements.txt`, start `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
 Then set the three environment variables above. On iPhone use Share, then "Add to Home Screen".
 
+## Native Android playback capture
+The companion app in `android/` can capture playback from other Android apps using Android's
+system-approved audio capture. It requires Android 10+ and asks for capture consent each time.
+Some source apps prevent capture. The eight-second audio sample is sent to the configured InVerse
+backend for recognition; lyrics still open in the web app.
+
+Build a debug APK on Windows with Android Studio installed (the project uses its bundled JDK):
+
+    cd android
+    $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+    .\gradlew.bat assembleDebug
+
+The APK is at `app/build/outputs/apk/debug/app-debug.apk`. To use another backend, pass
+`-PinVerseApiBaseUrl=https://your-backend.example/` to the Gradle command. Install with
+`adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+
+On the phone, start music in another app, open InVerse, tap **Capture phone audio**, grant audio
+permission, and approve Android's capture prompt. Tap **Open lyrics in InVerse** when a match is
+found. If the source app blocks capture, use the PWA's microphone mode with music playing aloud.
+
 ## Known limits
 - ShazamIO is an unofficial client for Shazam's service and can break or be blocked at
   any time. Search always works as a fallback.
 - Listen records through the microphone. For music playing on the same phone, it needs to be
   audible through the phone speaker; a PWA cannot capture another app's internal audio stream.
-  Direct playback capture would require a native Android app, explicit system capture consent,
-  Android 10+, and a source app that permits capture. iOS does not provide equivalent general
-  capture of other apps' audio.
+  The native Android companion uses explicit system capture consent and cannot capture from apps
+  that opt out. iOS does not provide equivalent general capture of other apps' audio.
 - Lyric timing after "Listen" is approximate; tap a line to re-sync.
 - The remix hint only appears when the recognized title says so (Remix, Live, Acoustic, "- ... Version"...).
   If Shazam names a different version without saying so, use **Versions** instead.
