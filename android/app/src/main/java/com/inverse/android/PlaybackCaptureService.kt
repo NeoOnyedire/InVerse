@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -27,6 +28,7 @@ import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
@@ -35,17 +37,22 @@ class PlaybackCaptureService : Service() {
     @Volatile private var audioRecord: AudioRecord? = null
     @Volatile private var projection: MediaProjection? = null
     @Volatile private var projectionStopped = false
+    @Volatile private var stopRequested = false
+    private val recognitionInFlight = AtomicBoolean(false)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            requestStop()
+            return START_NOT_STICKY
+        }
+        if (captureThread?.isAlive == true) return START_NOT_STICKY
+
+        stopRequested = false
+        projectionStopped = false
         createNotificationChannel()
-        val notification = Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("InVerse is capturing audio")
-            .setContentText("Capturing an eight-second sample for song recognition")
-            .setOngoing(true)
-            .build()
+        val notification = buildNotification("Checking playback about every 30 seconds")
         startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
 
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
@@ -55,7 +62,9 @@ class PlaybackCaptureService : Service() {
             return START_NOT_STICKY
         }
 
-        Thread({ captureAndRecognize(resultCode, resultData) }, "InVersePlaybackCapture").start()
+        publishStatus("Starting playback sync…", active = true)
+        captureThread = Thread({ captureContinuously(resultCode, resultData) }, "InVersePlaybackCapture")
+            .apply { start() }
         return START_NOT_STICKY
     }
 
@@ -75,20 +84,18 @@ class PlaybackCaptureService : Service() {
         }
     }
 
-    private fun captureAndRecognize(resultCode: Int, resultData: Intent) {
-        val captureStartedAt = SystemClock.elapsedRealtime()
+    private fun captureContinuously(resultCode: Int, resultData: Intent) {
         var recorder: AudioRecord? = null
         var projectionCallback: MediaProjection.Callback? = null
         try {
-            publish("Starting playback capture…")
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val activeProjection = manager.getMediaProjection(resultCode, resultData)
                 ?: throw IllegalStateException("Android could not start audio capture.")
             projection = activeProjection
-            projectionStopped = false
             projectionCallback = object : MediaProjection.Callback() {
                 override fun onStop() {
                     projectionStopped = true
+                    stopRequested = true
                     try { audioRecord?.stop() } catch (_: IllegalStateException) { }
                 }
             }
@@ -124,24 +131,13 @@ class PlaybackCaptureService : Service() {
             }
             audioRecord = recorder
             recorder.startRecording()
-            publish("Listening to playback…")
-            val audio = readSample(recorder)
-            recorder.stop()
-            audioRecord = null
-
-            val wav = toWav16kMono(audio)
-            val result = recognize(wav)
-            val offset = if (result.isNull("timecode")) null else result.optDouble("timecode").takeIf { it.isFinite() }
-            val position = offset?.let { it + (SystemClock.elapsedRealtime() - captureStartedAt) / 1000.0 } ?: -1.0
-            publishMatch(result.optString("title"), result.optString("artist"), position)
+            publishStatus("Sync is on. Listening for a song…", active = true)
+            updateNotification("Sync active · checking about every 30 seconds")
+            captureLoop(recorder)
         } catch (e: Exception) {
-            val message = when {
-                projectionStopped -> "Audio capture was stopped. Try again and keep InVerse open."
-                e.message?.contains("No playback audio", ignoreCase = true) == true ->
-                    "No audio was captured. Start music first; the music app may block capture."
-                else -> e.message ?: "Song recognition failed. Please try again."
+            if (!stopRequested && !projectionStopped) {
+                publishStatus(e.message ?: "Audio sync stopped unexpectedly.", active = false)
             }
-            finishWithError(message)
         } finally {
             try { recorder?.stop() } catch (_: IllegalStateException) { }
             recorder?.release()
@@ -151,17 +147,129 @@ class PlaybackCaptureService : Service() {
             }
             projection?.stop()
             projection = null
+            captureThread = null
+            recognitionExecutor.shutdownNow()
             stopForeground(STOP_FOREGROUND_REMOVE)
+            if (stopRequested || projectionStopped) publishStatus("Sync stopped.", active = false)
             stopSelf()
         }
     }
 
-    private fun readSample(recorder: AudioRecord): ByteArray {
+    private fun captureLoop(recorder: AudioRecord) {
+        val buffer = ShortArray(READ_BUFFER_SHORTS)
+        val sampleSize = SOURCE_RATE * CHANNELS * 2 * SAMPLE_MS / 1000
+        var sample = ByteArrayOutputStream(sampleSize)
+        var sampleStartedAt = 0L
+        var nextSampleAt = SystemClock.elapsedRealtime()
+        var recordingSample = false
+
+        while (!stopRequested && !projectionStopped) {
+            val count = recorder.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
+            if (count < 0) {
+                if (stopRequested || projectionStopped) break
+                throw IllegalStateException("Playback audio could not be read ($count).")
+            }
+            val now = SystemClock.elapsedRealtime()
+            if (!recordingSample && now >= nextSampleAt && !recognitionInFlight.get()) {
+                sample.reset()
+                sampleStartedAt = now
+                recordingSample = true
+            }
+            if (!recordingSample) continue
+
+            val remaining = sampleSize - sample.size()
+            val shortsToWrite = minOf(count, (remaining + 1) / 2)
+            for (index in 0 until shortsToWrite) {
+                val value = buffer[index].toInt()
+                sample.write(value and 0xFF)
+                sample.write((value shr 8) and 0xFF)
+            }
+            if (sample.size() >= sampleSize) {
+                val audio = sample.toByteArray()
+                val startedAt = sampleStartedAt
+                recordingSample = false
+                nextSampleAt = startedAt + SYNC_INTERVAL_MS
+                if (recognitionInFlight.compareAndSet(false, true)) {
+                    recognizeExecutor(audio, startedAt)
+                }
+            }
+        }
+    }
+
+    private fun recognizeExecutor(audio: ByteArray, sampleStartedAt: Long) {
+        recognitionExecutor.execute {
+            try {
+                val result = recognize(toWav16kMono(audio))
+                val title = result.optString("title")
+                val artist = result.optString("artist")
+                val offset = if (result.isNull("timecode")) null else result.optDouble("timecode").takeIf { it.isFinite() }
+                val position = offset?.let {
+                    it + (SystemClock.elapsedRealtime() - sampleStartedAt) / 1000.0
+                } ?: -1.0
+                publishMatch(title, artist, position)
+                updateNotification("Syncing $title · next check in about 30 seconds")
+            } catch (e: Exception) {
+                val detail = e.message ?: "No match found."
+                publishStatus("Couldn't sync this sample: $detail. Listening continues.", active = true)
+            } finally {
+                recognitionInFlight.set(false)
+            }
+        }
+    }
+
+    private fun requestStop() {
+        stopRequested = true
+        try { audioRecord?.stop() } catch (_: IllegalStateException) { }
+    }
+
+    private fun buildNotification(message: String): Notification {
+        val stopIntent = PendingIntent.getService(
+            this,
+            STOP_REQUEST_CODE,
+            Intent(this, PlaybackCaptureService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("InVerse sync is active")
+            .setContentText(message)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Stop sync", stopIntent).build())
+            .build()
+    }
+
+    private fun updateNotification(message: String) {
+        getSystemService(NotificationManager::class.java)
+            .notify(NOTIFICATION_ID, buildNotification(message))
+    }
+
+    private fun publishStatus(message: String, active: Boolean) {
+        sendBroadcast(Intent(ACTION_RESULT).setPackage(packageName)
+            .putExtra(EXTRA_MESSAGE, message)
+            .putExtra(EXTRA_ACTIVE, active))
+    }
+
+    private fun publishMatch(title: String, artist: String, position: Double) {
+        sendBroadcast(Intent(ACTION_RESULT).setPackage(packageName)
+            .putExtra(EXTRA_SUCCESS, true)
+            .putExtra(EXTRA_ACTIVE, true)
+            .putExtra(EXTRA_TITLE, title)
+            .putExtra(EXTRA_ARTIST, artist)
+            .putExtra(EXTRA_POSITION, position)
+            .putExtra(EXTRA_MESSAGE, "Synced $title${if (artist.isNotBlank()) " by $artist" else ""}."))
+    }
+
+    private fun finishWithError(message: String) {
+        publishStatus(message, active = false)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun discardUnusedSampleHelper() {
         val raw = ByteArrayOutputStream()
         val shortBuffer = ShortArray(4096)
         val startedAt = SystemClock.elapsedRealtime()
-        while (SystemClock.elapsedRealtime() - startedAt < CAPTURE_MS) {
-            if (projectionStopped) throw IllegalStateException("Audio capture was stopped.")
+        while (SystemClock.elapsedRealtime() - startedAt < SAMPLE_MS) {
             val count = recorder.read(shortBuffer, 0, shortBuffer.size, AudioRecord.READ_BLOCKING)
             if (count < 0) throw IllegalStateException("Playback audio could not be read ($count).")
             for (index in 0 until count) {
@@ -245,25 +353,6 @@ class PlaybackCaptureService : Service() {
         } finally {
             connection.disconnect()
         }
-    }
-
-    private fun publish(message: String) {
-        sendBroadcast(Intent(ACTION_RESULT).setPackage(packageName).putExtra(EXTRA_MESSAGE, message))
-    }
-
-    private fun publishMatch(title: String, artist: String, position: Double) {
-        sendBroadcast(Intent(ACTION_RESULT).setPackage(packageName)
-            .putExtra(EXTRA_SUCCESS, true)
-            .putExtra(EXTRA_TITLE, title)
-            .putExtra(EXTRA_ARTIST, artist)
-            .putExtra(EXTRA_POSITION, position)
-            .putExtra(EXTRA_MESSAGE, "Found $title${if (artist.isNotBlank()) " by $artist" else ""}."))
-    }
-
-    private fun finishWithError(message: String) {
-        publish(message)
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
     }
 
     private fun stopRecording() {
