@@ -278,7 +278,7 @@
     } catch (_) { /* offline or server hiccup: just open the app */ }
     // Show the sign-in page first, unless: already signed in, signing in isn't set up,
     // or the person already chose to continue without it.
-    if (!me && cfg && cfg.google_client_id && !skipped()) {
+    if (!me && cfg && cfg.google_client_id && !skipped() && !window.INVERSE_NATIVE_SYNC) {
       gateActive = true;
       el.gateStatus.textContent = "";
       app.dataset.view = "gate";

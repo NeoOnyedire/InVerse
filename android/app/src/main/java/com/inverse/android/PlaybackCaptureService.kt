@@ -28,6 +28,7 @@ import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.floor
@@ -38,7 +39,9 @@ class PlaybackCaptureService : Service() {
     @Volatile private var projection: MediaProjection? = null
     @Volatile private var projectionStopped = false
     @Volatile private var stopRequested = false
+    @Volatile private var captureThread: Thread? = null
     private val recognitionInFlight = AtomicBoolean(false)
+    private val recognitionExecutor = Executors.newSingleThreadExecutor()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -69,7 +72,9 @@ class PlaybackCaptureService : Service() {
     }
 
     override fun onDestroy() {
+        stopRequested = true
         stopRecording()
+        recognitionExecutor.shutdownNow()
         projection?.stop()
         projection = null
         super.onDestroy()
@@ -157,7 +162,7 @@ class PlaybackCaptureService : Service() {
 
     private fun captureLoop(recorder: AudioRecord) {
         val buffer = ShortArray(READ_BUFFER_SHORTS)
-        val sampleSize = SOURCE_RATE * CHANNELS * 2 * SAMPLE_MS / 1000
+        val sampleSize = (SOURCE_RATE.toLong() * CHANNELS * 2 * SAMPLE_MS / 1000).toInt()
         var sample = ByteArrayOutputStream(sampleSize)
         var sampleStartedAt = 0L
         var nextSampleAt = SystemClock.elapsedRealtime()
@@ -262,26 +267,8 @@ class PlaybackCaptureService : Service() {
     private fun finishWithError(message: String) {
         publishStatus(message, active = false)
         stopForeground(STOP_FOREGROUND_REMOVE)
+        recognitionExecutor.shutdownNow()
         stopSelf()
-    }
-
-    private fun discardUnusedSampleHelper() {
-        val raw = ByteArrayOutputStream()
-        val shortBuffer = ShortArray(4096)
-        val startedAt = SystemClock.elapsedRealtime()
-        while (SystemClock.elapsedRealtime() - startedAt < SAMPLE_MS) {
-            val count = recorder.read(shortBuffer, 0, shortBuffer.size, AudioRecord.READ_BLOCKING)
-            if (count < 0) throw IllegalStateException("Playback audio could not be read ($count).")
-            for (index in 0 until count) {
-                val value = shortBuffer[index].toInt()
-                raw.write(value and 0xFF)
-                raw.write((value shr 8) and 0xFF)
-            }
-        }
-        if (raw.size() < SOURCE_RATE * CHANNELS) {
-            throw IllegalStateException("No playback audio was captured.")
-        }
-        return raw.toByteArray()
     }
 
     private fun toWav16kMono(source: ByteArray): ByteArray {
@@ -373,16 +360,21 @@ class PlaybackCaptureService : Service() {
         const val EXTRA_RESULT_CODE = "projection_result_code"
         const val EXTRA_PROJECTION_DATA = "projection_data"
         const val EXTRA_SUCCESS = "success"
+        const val EXTRA_ACTIVE = "active"
         const val EXTRA_TITLE = "title"
         const val EXTRA_ARTIST = "artist"
         const val EXTRA_POSITION = "position"
         const val EXTRA_MESSAGE = "message"
+        const val ACTION_STOP = "com.inverse.android.STOP_SYNC"
         private const val CHANNEL_ID = "recognition"
         private const val NOTIFICATION_ID = 24
+        private const val STOP_REQUEST_CODE = 25
         private const val SOURCE_RATE = 44_100
         private const val OUTPUT_RATE = 16_000
         private const val CHANNELS = 2
-        private const val CAPTURE_MS = 8_000L
+        private const val READ_BUFFER_SHORTS = 4096
+        private const val SAMPLE_MS = 8_000L
+        private const val SYNC_INTERVAL_MS = 30_000L
         private const val MIN_SIGNAL = 24
         private const val RESULT_OK = -1
     }

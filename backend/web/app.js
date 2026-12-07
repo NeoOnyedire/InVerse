@@ -678,23 +678,19 @@
   const safariBtn = document.getElementById("openSafari");
   if (safariBtn) safariBtn.addEventListener("click", openInSafari);
 
-  async function loadNativeMatch() {
-    const params = new URLSearchParams(location.search);
-    const title = params.get("native_title");
-    if (!title) return;
-    const artist = params.get("native_artist") || "";
-    const position = Number(params.get("native_position"));
+  let nativeMatchGeneration = 0;
+  async function applyNativeMatch(title, artist, position) {
+    const generation = ++nativeMatchGeneration;
     const startedAt = performance.now();
-    history.replaceState(null, "", location.pathname + location.hash);
-    recognized = null;
-    stopSync();
-    el.title.textContent = title;
-    el.artist.textContent = artist;
-    setStatus("Fetching lyrics…");
+    setStatus("Syncing lyrics…");
     try {
       const lyr = await getLyrics(title, artist);
+      if (generation !== nativeMatchGeneration) return;
       lines = lyr.lines || [];
       currentSong = lyr.meta || { id: null, title, artist, duration: null };
+      el.title.textContent = title;
+      el.artist.textContent = artist;
+      stopSync();
       renderLyrics();
       updateControls();
       if (!lines.length) { setStatus("No lyrics found for this song."); return; }
@@ -708,8 +704,23 @@
         setStatus("Tap the line you're hearing, or press play and tap Start.");
       }
     } catch (e) {
-      setStatus(e.message, true);
+      if (generation === nativeMatchGeneration) setStatus(e.message, true);
     }
+  }
+
+  window.InVerseNative = {
+    updateMatch: (title, artist, position) => applyNativeMatch(title, artist, Number(position)),
+  };
+
+  async function loadNativeMatch() {
+    const params = new URLSearchParams(location.search);
+    const title = params.get("native_title");
+    if (!title) return;
+    window.INVERSE_NATIVE_SYNC = true;
+    const artist = params.get("native_artist") || "";
+    const position = Number(params.get("native_position"));
+    history.replaceState(null, "", location.pathname + location.hash);
+    await applyNativeMatch(title, artist, position);
   }
 
   async function listen() {

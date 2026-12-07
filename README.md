@@ -70,8 +70,9 @@ Then set the three environment variables above. On iPhone use Share, then "Add t
 ## Native Android playback capture
 The companion app in `android/` can capture playback from other Android apps using Android's
 system-approved audio capture. It requires Android 10+ and asks for capture consent each time.
-Some source apps prevent capture. The eight-second audio sample is sent to the configured InVerse
-backend for recognition; lyrics still open in the web app.
+While sync is active, it sends an eight-second sample to the configured InVerse backend about every
+30 seconds and re-anchors the lyrics in the companion app. An ongoing notification and an in-app
+button stop capture. Some source apps prevent capture.
 
 Build a debug APK on Windows with Android Studio installed (the project uses its bundled JDK):
 
@@ -83,9 +84,10 @@ The APK is at `app/build/outputs/apk/debug/app-debug.apk`. To use another backen
 `-PinVerseApiBaseUrl=https://your-backend.example/` to the Gradle command. Install with
 `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
 
-On the phone, start music in another app, open InVerse, tap **Capture phone audio**, grant audio
-permission, and approve Android's capture prompt. Tap **Open lyrics in InVerse** when a match is
-found. If the source app blocks capture, use the PWA's microphone mode with music playing aloud.
+On the phone, start music in another app, open InVerse, tap **Start sync**, grant audio permission,
+and approve Android's capture prompt. Lyrics open automatically on the first match and are
+re-synced during playback. Stop from the app or its ongoing notification. If the source app blocks
+capture, use the PWA's microphone mode with music playing aloud.
 
 ## Known limits
 - ShazamIO is an unofficial client for Shazam's service and can break or be blocked at

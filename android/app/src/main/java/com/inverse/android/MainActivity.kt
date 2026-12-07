@@ -9,7 +9,6 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -17,27 +16,42 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import org.json.JSONObject
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var captureButton: Button
-    private lateinit var lyricsButton: Button
+    private lateinit var stopButton: Button
+    private lateinit var explanation: TextView
+    private lateinit var privacy: TextView
+    private lateinit var webView: WebView
     private var match: Match? = null
+    private var syncActive = false
+    private var lyricsOpened = false
+    private var lyricsPageLoaded = false
+    private var pendingMatch: Match? = null
     private var receiverRegistered = false
 
     private val captureReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             status.text = intent.getStringExtra(PlaybackCaptureService.EXTRA_MESSAGE)
                 ?: "Audio capture finished."
-            captureButton.isEnabled = true
+            syncActive = intent.getBooleanExtra(PlaybackCaptureService.EXTRA_ACTIVE, false)
+            captureButton.isEnabled = !syncActive
+            captureButton.visibility = if (syncActive && lyricsOpened) View.GONE else View.VISIBLE
+            captureButton.text = if (syncActive) "Sync is active" else "Start sync"
+            stopButton.visibility = if (syncActive) View.VISIBLE else View.GONE
 
             if (intent.getBooleanExtra(PlaybackCaptureService.EXTRA_SUCCESS, false)) {
-                match = Match(
+                val found = Match(
                     title = intent.getStringExtra(PlaybackCaptureService.EXTRA_TITLE).orEmpty(),
                     artist = intent.getStringExtra(PlaybackCaptureService.EXTRA_ARTIST).orEmpty(),
                     position = intent.getDoubleExtra(PlaybackCaptureService.EXTRA_POSITION, -1.0),
                 )
-                lyricsButton.visibility = View.VISIBLE
+                match = found
+                if (!lyricsOpened) openLyrics(found) else dispatchMatch(found)
             }
         }
     }
@@ -50,6 +64,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         if (receiverRegistered) unregisterReceiver(captureReceiver)
+        webView.destroy()
         super.onDestroy()
     }
 
@@ -67,15 +82,15 @@ class MainActivity : Activity() {
             setTextColor(0xFFF2F1FA.toInt())
             gravity = Gravity.CENTER
         }
-        val explanation = TextView(this).apply {
-            text = "Play music in another app, then capture its audio here."
+        explanation = TextView(this).apply {
+            text = "Play music in another app, then start sync here. InVerse will keep checking while it plays."
             textSize = 17f
             setTextColor(0xFFD4D2E2.toInt())
             gravity = Gravity.CENTER
             setPadding(0, dp(18), 0, dp(12))
         }
-        val privacy = TextView(this).apply {
-            text = "Android will ask before each capture. InVerse captures audio only, for 8 seconds, and sends it to the recognition service. Some music apps block capture."
+        privacy = TextView(this).apply {
+            text = "Android asks for capture permission. InVerse samples 8 seconds about every 30 seconds and sends each sample for recognition. The ongoing notification has a Stop action. Some music apps block capture."
             textSize = 14f
             setTextColor(0xFF9B99AE.toInt())
             gravity = Gravity.CENTER
@@ -89,15 +104,26 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, dp(20))
         }
         captureButton = Button(this).apply {
-            text = "Capture phone audio"
+            text = "Start sync"
             isAllCaps = false
             setOnClickListener { requestCapture() }
         }
-        lyricsButton = Button(this).apply {
-            text = "Open lyrics in InVerse"
+        stopButton = Button(this).apply {
+            text = "Stop sync"
             isAllCaps = false
             visibility = View.GONE
-            setOnClickListener { openLyrics() }
+            setOnClickListener { stopSync() }
+        }
+        webView = WebView(this).apply {
+            visibility = View.GONE
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String) {
+                    lyricsPageLoaded = true
+                    pendingMatch?.let(::dispatchMatch)
+                }
+            }
         }
 
         root.addView(title, matchWidth())
@@ -105,7 +131,12 @@ class MainActivity : Activity() {
         root.addView(privacy, matchWidth())
         root.addView(status, matchWidth())
         root.addView(captureButton, matchWidth())
-        root.addView(lyricsButton, matchWidth())
+        root.addView(stopButton, matchWidth())
+        root.addView(webView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            0,
+            1f,
+        ))
         setContentView(root)
     }
 
@@ -144,9 +175,8 @@ class MainActivity : Activity() {
             return
         }
 
-        lyricsButton.visibility = View.GONE
         captureButton.isEnabled = false
-        status.text = "Capturing 8 seconds of playback…"
+        status.text = "Starting sync…"
         val serviceIntent = Intent(this, PlaybackCaptureService::class.java).apply {
             putExtra(PlaybackCaptureService.EXTRA_RESULT_CODE, resultCode)
             putExtra(PlaybackCaptureService.EXTRA_PROJECTION_DATA, data)
@@ -154,14 +184,35 @@ class MainActivity : Activity() {
         startForegroundService(serviceIntent)
     }
 
-    private fun openLyrics() {
-        val found = match ?: return
+    private fun openLyrics(found: Match) {
+        lyricsOpened = true
+        captureButton.visibility = if (syncActive) View.GONE else View.VISIBLE
+        explanation.visibility = View.GONE
+        privacy.visibility = View.GONE
+        webView.visibility = View.VISIBLE
         val url = Uri.parse(BuildConfig.API_BASE_URL).buildUpon()
             .appendQueryParameter("native_title", found.title)
             .appendQueryParameter("native_artist", found.artist)
             .appendQueryParameter("native_position", found.position.toString())
             .build()
-        startActivity(Intent(Intent.ACTION_VIEW, url))
+        lyricsPageLoaded = false
+        webView.loadUrl(url.toString())
+    }
+
+    private fun dispatchMatch(found: Match) {
+        pendingMatch = found
+        if (!lyricsPageLoaded) return
+        webView.evaluateJavascript(
+            "window.InVerseNative && window.InVerseNative.updateMatch(" +
+                "${JSONObject.quote(found.title)},${JSONObject.quote(found.artist)},${found.position});",
+            null,
+        )
+        pendingMatch = null
+    }
+
+    private fun stopSync() {
+        status.text = "Stopping sync…"
+        startService(Intent(this, PlaybackCaptureService::class.java).setAction(PlaybackCaptureService.ACTION_STOP))
     }
 
     private fun registerCaptureReceiver() {
