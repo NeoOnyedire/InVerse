@@ -690,7 +690,7 @@
     recognized = null;
     stopSync();
     try {
-      setStatus("Listening…");
+      setStatus("Listening… Play music aloud from this phone so the mic can hear it.");
       const blob = await recordSample(RECORD_SECONDS);
       setStatus("Recognizing…");
       const song = await recognize(await blobToBase64(blob));

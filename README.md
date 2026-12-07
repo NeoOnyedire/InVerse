@@ -70,6 +70,11 @@ Then set the three environment variables above. On iPhone use Share, then "Add t
 ## Known limits
 - ShazamIO is an unofficial client for Shazam's service and can break or be blocked at
   any time. Search always works as a fallback.
+- Listen records through the microphone. For music playing on the same phone, it needs to be
+  audible through the phone speaker; a PWA cannot capture another app's internal audio stream.
+  Direct playback capture would require a native Android app, explicit system capture consent,
+  Android 10+, and a source app that permits capture. iOS does not provide equivalent general
+  capture of other apps' audio.
 - Lyric timing after "Listen" is approximate; tap a line to re-sync.
 - The remix hint only appears when the recognized title says so (Remix, Live, Acoustic, "- ... Version"...).
   If Shazam names a different version without saying so, use **Versions** instead.
