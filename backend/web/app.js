@@ -678,6 +678,40 @@
   const safariBtn = document.getElementById("openSafari");
   if (safariBtn) safariBtn.addEventListener("click", openInSafari);
 
+  async function loadNativeMatch() {
+    const params = new URLSearchParams(location.search);
+    const title = params.get("native_title");
+    if (!title) return;
+    const artist = params.get("native_artist") || "";
+    const position = Number(params.get("native_position"));
+    const startedAt = performance.now();
+    history.replaceState(null, "", location.pathname + location.hash);
+    recognized = null;
+    stopSync();
+    el.title.textContent = title;
+    el.artist.textContent = artist;
+    setStatus("Fetching lyrics…");
+    try {
+      const lyr = await getLyrics(title, artist);
+      lines = lyr.lines || [];
+      currentSong = lyr.meta || { id: null, title, artist, duration: null };
+      renderLyrics();
+      updateControls();
+      if (!lines.length) { setStatus("No lyrics found for this song."); return; }
+      if (lines[0].time === null) { setStatus("Lyrics aren't timed for this song."); return; }
+      if (Number.isFinite(position) && position >= 0) {
+        startSync(position + (performance.now() - startedAt) / 1000);
+        setStatus("Wrong spot? Tap the line you're hearing, or use the section buttons.");
+      } else {
+        el.start.textContent = "▶ Start lyrics";
+        el.start.hidden = false;
+        setStatus("Tap the line you're hearing, or press play and tap Start.");
+      }
+    } catch (e) {
+      setStatus(e.message, true);
+    }
+  }
+
   async function listen() {
     if (!navigator.mediaDevices || !(window.AudioContext || window.webkitAudioContext)) {
       setStatus("This browser can't record audio.", true);
@@ -752,6 +786,7 @@
     el.chorusOnly.textContent = chorusMode ? "Choruses only ✓" : "Choruses only";
   });
   el.versionsBtn.addEventListener("click", toggleVersions);
+  void loadNativeMatch();
 
   // ---- Install ---------------------------------------------------------
   let deferredPrompt = null;
